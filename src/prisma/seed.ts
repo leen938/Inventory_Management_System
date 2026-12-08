@@ -1,0 +1,429 @@
+import "dotenv/config";
+import { PrismaClient } from "@/app/generated/prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
+});
+
+const ids = {
+  category: {
+    food: "40000000-0000-4000-8000-000000000001",
+    meat: "40000000-0000-4000-8000-000000000002",
+    chicken: "40000000-0000-4000-8000-000000000003",
+    produce: "40000000-0000-4000-8000-000000000004",
+    pantry: "40000000-0000-4000-8000-000000000005",
+    dairy: "40000000-0000-4000-8000-000000000006",
+  },
+  item: {
+    chicken: "50000000-0000-4000-8000-000000000001",
+    rice: "50000000-0000-4000-8000-000000000002",
+    apples: "50000000-0000-4000-8000-000000000003",
+    oliveOil: "50000000-0000-4000-8000-000000000004",
+    milk: "50000000-0000-4000-8000-000000000005",
+  },
+  supplier: {
+    cityMarket: "60000000-0000-4000-8000-000000000001",
+    wholesaleFoods: "60000000-0000-4000-8000-000000000002",
+    greenFarm: "60000000-0000-4000-8000-000000000003",
+  },
+  dailyStock: Array.from(
+    { length: 10 },
+    (_, index) =>
+      `70000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+  ),
+  suggestion: [
+    "80000000-0000-4000-8000-000000000001",
+    "80000000-0000-4000-8000-000000000002",
+    "80000000-0000-4000-8000-000000000003",
+  ],
+  purchase: [
+    "90000000-0000-4000-8000-000000000001",
+    "90000000-0000-4000-8000-000000000002",
+    "90000000-0000-4000-8000-000000000003",
+  ],
+  receipt: [
+    "a0000000-0000-4000-8000-000000000001",
+    "a0000000-0000-4000-8000-000000000002",
+  ],
+};
+
+function daysAgo(days: number): Date {
+  const date = new Date();
+  return new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - days),
+  );
+}
+
+async function main() {
+  const now = new Date();
+  const today = daysAgo(0);
+  const yesterday = daysAgo(1);
+
+  await prisma.$transaction(async (tx) => {
+    const owner = await tx.user.upsert({
+      where: { email: "owner@example.test" },
+      update: { password: "seed-demo-password" },
+      create: {
+        email: "owner@example.test",
+        password: "seed-demo-password",
+      },
+    });
+    const buyer = await tx.user.upsert({
+      where: { email: "buyer@example.test" },
+      update: { password: "seed-demo-password" },
+      create: {
+        email: "buyer@example.test",
+        password: "seed-demo-password",
+      },
+    });
+
+    const categories = [
+      { id: ids.category.food, name: "Food", parentId: null },
+      { id: ids.category.meat, name: "Meat", parentId: ids.category.food },
+      { id: ids.category.chicken, name: "Chicken", parentId: ids.category.meat },
+      { id: ids.category.produce, name: "Produce", parentId: ids.category.food },
+      { id: ids.category.pantry, name: "Pantry", parentId: ids.category.food },
+      { id: ids.category.dairy, name: "Dairy", parentId: ids.category.food },
+    ];
+
+    for (const category of categories) {
+      await tx.category.upsert({
+        where: { id: category.id },
+        update: { name: category.name, parentId: category.parentId },
+        create: category,
+      });
+    }
+
+    const suppliers = [
+      {
+        id: ids.supplier.cityMarket,
+        name: "City Market Supply",
+        phoneNumber: "+1-555-0101",
+        location: "Downtown",
+      },
+      {
+        id: ids.supplier.wholesaleFoods,
+        name: "Wholesale Foods",
+        phoneNumber: "+1-555-0102",
+        location: "Industrial District",
+      },
+      {
+        id: ids.supplier.greenFarm,
+        name: "Green Farm Co-op",
+        phoneNumber: null,
+        location: "North Valley",
+      },
+    ];
+
+    for (const supplier of suppliers) {
+      const { id, ...data } = supplier;
+      await tx.supplier.upsert({
+        where: { id },
+        update: data,
+        create: { id, ...data, createdAt: now },
+      });
+    }
+
+    const items = [
+      {
+        id: ids.item.chicken,
+        name: "Chicken breast",
+        categoryId: ids.category.chicken,
+        stock: "4",
+        minStock: "10",
+        unit: "kg",
+        lastPurchaseDate: daysAgo(5),
+        lastPurchasePrice: "6.50",
+        createdAt: now,
+      },
+      {
+        id: ids.item.rice,
+        name: "Long-grain rice",
+        categoryId: ids.category.pantry,
+        stock: "32",
+        minStock: "8",
+        unit: "kg",
+        lastPurchaseDate: daysAgo(5),
+        lastPurchasePrice: "2.25",
+        createdAt: now,
+      },
+      {
+        id: ids.item.apples,
+        name: "Apples",
+        categoryId: ids.category.produce,
+        stock: "3",
+        minStock: "5",
+        unit: "kg",
+        lastPurchaseDate: daysAgo(2),
+        lastPurchasePrice: "3.10",
+        createdAt: now,
+      },
+      {
+        id: ids.item.oliveOil,
+        name: "Olive oil",
+        categoryId: ids.category.pantry,
+        stock: "1.5",
+        minStock: "3",
+        unit: "L",
+        lastPurchaseDate: daysAgo(12),
+        lastPurchasePrice: "8.95",
+        createdAt: now,
+      },
+      {
+        id: ids.item.milk,
+        name: "Whole milk",
+        categoryId: ids.category.dairy,
+        stock: "8",
+        minStock: "6",
+        unit: "L",
+        lastPurchaseDate: daysAgo(2),
+        lastPurchasePrice: "1.25",
+        createdAt: now,
+      },
+    ];
+
+    for (const item of items) {
+      const { id, ...data } = item;
+      await tx.inventoryItem.upsert({
+        where: { id },
+        update: data,
+        create: item,
+      });
+    }
+
+    const supplierItems = [
+      {
+        inventoryItemId: ids.item.chicken,
+        supplierId: ids.supplier.wholesaleFoods,
+        price: "6.50",
+        isPreferred: true,
+      },
+      {
+        inventoryItemId: ids.item.chicken,
+        supplierId: ids.supplier.cityMarket,
+        price: "7.00",
+        isPreferred: false,
+      },
+      {
+        inventoryItemId: ids.item.rice,
+        supplierId: ids.supplier.wholesaleFoods,
+        price: "2.25",
+        isPreferred: true,
+      },
+      {
+        inventoryItemId: ids.item.apples,
+        supplierId: ids.supplier.greenFarm,
+        price: "3.10",
+        isPreferred: true,
+      },
+      {
+        inventoryItemId: ids.item.oliveOil,
+        supplierId: ids.supplier.cityMarket,
+        price: "8.95",
+        isPreferred: true,
+      },
+      {
+        inventoryItemId: ids.item.milk,
+        supplierId: ids.supplier.cityMarket,
+        price: "1.25",
+        isPreferred: true,
+      },
+    ];
+
+    for (const supplierItem of supplierItems) {
+      const { inventoryItemId, supplierId, ...data } = supplierItem;
+      await tx.inventoryItemSupplier.upsert({
+        where: { inventoryItemId_supplierId: { inventoryItemId, supplierId } },
+        update: data,
+        create: supplierItem,
+      });
+    }
+
+    const dailyStocks = [
+      { itemId: ids.item.chicken, today: "4", yesterday: "6" },
+      { itemId: ids.item.rice, today: "32", yesterday: "28" },
+      { itemId: ids.item.apples, today: "3", yesterday: "4" },
+      { itemId: ids.item.oliveOil, today: "1.5", yesterday: "2" },
+      { itemId: ids.item.milk, today: "8", yesterday: "7" },
+    ];
+
+    let dailyStockIndex = 0;
+    for (const stock of dailyStocks) {
+      for (const snapshot of [
+        {
+          currentStock: stock.yesterday,
+          previousStock: null,
+          date: yesterday,
+        },
+        {
+          currentStock: stock.today,
+          previousStock: stock.yesterday,
+          date: today,
+        },
+      ]) {
+        const id = ids.dailyStock[dailyStockIndex++];
+        const data = {
+          inventoryItemId: stock.itemId,
+          currentStock: snapshot.currentStock,
+          previousStock: snapshot.previousStock,
+          date: snapshot.date,
+        };
+        await tx.dailyStock.upsert({
+          where: { id },
+          update: data,
+          create: { id, ...data },
+        });
+      }
+    }
+
+    const suggestions = [
+      {
+        id: ids.suggestion[0],
+        inventoryItemId: ids.item.chicken,
+        supplierId: ids.supplier.wholesaleFoods,
+        suggestedQuantity: "6",
+        status: "PENDING",
+        createdAt: now,
+      },
+      {
+        id: ids.suggestion[1],
+        inventoryItemId: ids.item.apples,
+        supplierId: null,
+        suggestedQuantity: "2",
+        status: "PENDING",
+        createdAt: now,
+      },
+      {
+        id: ids.suggestion[2],
+        inventoryItemId: ids.item.oliveOil,
+        supplierId: ids.supplier.cityMarket,
+        suggestedQuantity: "1.5",
+        status: "ORDERED",
+        createdAt: daysAgo(1),
+      },
+    ];
+
+    for (const suggestion of suggestions) {
+      const { id, ...data } = suggestion;
+      await tx.purchaseListSuggestion.upsert({
+        where: { id },
+        update: data,
+        create: suggestion,
+      });
+    }
+
+    const purchases = [
+      {
+        id: ids.purchase[0],
+        userId: owner.id,
+        supplierId: ids.supplier.wholesaleFoods,
+        purchaseDate: daysAgo(5),
+        total: "173.25",
+        createdAt: now,
+      },
+      {
+        id: ids.purchase[1],
+        userId: buyer.id,
+        supplierId: ids.supplier.greenFarm,
+        purchaseDate: daysAgo(2),
+        total: "46.00",
+        createdAt: now,
+      },
+      {
+        id: ids.purchase[2],
+        userId: buyer.id,
+        supplierId: ids.supplier.cityMarket,
+        purchaseDate: today,
+        total: "35.80",
+        createdAt: now,
+      },
+    ];
+
+    for (const purchase of purchases) {
+      const { id, ...data } = purchase;
+      await tx.purchase.upsert({
+        where: { id },
+        update: data,
+        create: purchase,
+      });
+    }
+
+    const purchaseItems = [
+      {
+        purchaseId: ids.purchase[0],
+        inventoryItemId: ids.item.chicken,
+        quantity: "18",
+        price: "6.50",
+      },
+      {
+        purchaseId: ids.purchase[0],
+        inventoryItemId: ids.item.rice,
+        quantity: "25",
+        price: "2.25",
+      },
+      {
+        purchaseId: ids.purchase[1],
+        inventoryItemId: ids.item.apples,
+        quantity: "10",
+        price: "3.10",
+      },
+      {
+        purchaseId: ids.purchase[1],
+        inventoryItemId: ids.item.milk,
+        quantity: "12",
+        price: "1.25",
+      },
+      {
+        purchaseId: ids.purchase[2],
+        inventoryItemId: ids.item.oliveOil,
+        quantity: "4",
+        price: "8.95",
+      },
+    ];
+
+    for (const item of purchaseItems) {
+      const { purchaseId, inventoryItemId, ...data } = item;
+      await tx.purchaseItem.upsert({
+        where: { purchaseId_inventoryItemId: { purchaseId, inventoryItemId } },
+        update: data,
+        create: item,
+      });
+    }
+
+    const receipts = [
+      {
+        id: ids.receipt[0],
+        purchaseId: ids.purchase[0],
+        file: "receipts/wholesale-foods-001.pdf",
+        uploadedAt: daysAgo(5),
+      },
+      {
+        id: ids.receipt[1],
+        purchaseId: ids.purchase[1],
+        file: "receipts/green-farm-001.pdf",
+        uploadedAt: daysAgo(2),
+      },
+    ];
+
+    for (const receipt of receipts) {
+      await tx.receipt.upsert({
+        where: { purchaseId: receipt.purchaseId },
+        update: { file: receipt.file, uploadedAt: receipt.uploadedAt },
+        create: receipt,
+      });
+    }
+  }, { timeout: 60000, maxWait: 10000 });
+}
+
+main()
+  .then(() => {
+    console.log("Seed data created or updated successfully.");
+  })
+  .catch((error: unknown) => {
+    console.error("Failed to seed database:", error);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });
