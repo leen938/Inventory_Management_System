@@ -18,56 +18,56 @@ enum PurchaseStatus {
 }
 
 model User {
-  id  String  @id @default(uuid())
-  email     String   @unique
+  id        String     @id @default(uuid())
+  email     String     @unique
   password  String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
   purchases Purchase[]
 
   @@map("users")
 }
 
 model Category {
-  id  String  @id @default(uuid())
-  name     String
-  parentId String?
-  parent   Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
-  children Category[] @relation("CategoryHierarchy")
+  id             String          @id @default(uuid())
+  name           String
+  parentId       String?
+  parent         Category?       @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children       Category[]      @relation("CategoryHierarchy")
   inventoryItems InventoryItem[]
 
   @@map("categories")
 }
 
 model InventoryItem {
-  id                String   @id @default(uuid())
-  name              String
-  categoryId        String   @map("category_id")
-  category          Category @relation(fields: [categoryId], references: [id])
-  stock             Decimal  @db.Decimal(10, 3)
-  minStock          Decimal  @map("min_stock") @db.Decimal(10, 3)
-  unit              String
-  lastPurchaseDate  DateTime? @map("last_purchase_date") @db.Date
-  lastPurchasePrice Decimal?  @map("last_purchase_price") @db.Decimal(10, 2)
-  createdAt         DateTime  @default(now()) @map("created_at")
-  suppliers         InventoryItemSupplier[]
-  dailyStocks       DailyStock[]
+  id                  String                   @id @default(uuid())
+  name                String
+  categoryId          String                   @map("category_id")
+  category            Category                 @relation(fields: [categoryId], references: [id])
+  stock               Decimal                  @db.Decimal(10, 3)
+  minStock            Decimal                  @map("min_stock") @db.Decimal(10, 3)
+  unit                String
+  lastPurchaseDate    DateTime?                @map("last_purchase_date") @db.Date
+  lastPurchasePrice   Decimal?                 @map("last_purchase_price") @db.Decimal(10, 2)
+  createdAt           DateTime                 @default(now()) @map("created_at")
+  suppliers           InventoryItemSupplier[]
+  dailyStocks         DailyStock[]
   purchaseSuggestions PurchaseListSuggestion[]
-  purchaseItems     PurchaseItem[]
+  purchaseItems       PurchaseItem[]
 
   @@unique([name, categoryId])
   @@map("inventory_items")
 }
 
 model Supplier {
-  id          String    @id @default(uuid())
-  name        String
-  phoneNumber String?   @map("phone_number")
-  location    String?
-  createdAt   DateTime  @default(now()) @map("created_at")
-  inventoryItems InventoryItemSupplier[]
+  id                  String                   @id @default(uuid())
+  name                String
+  phoneNumber         String?                  @map("phone_number")
+  location            String?
+  createdAt           DateTime                 @default(now()) @map("created_at")
+  inventoryItems      InventoryItemSupplier[]
   purchaseSuggestions PurchaseListSuggestion[]
-  purchases Purchase[]
+  purchases           Purchase[]
 
   @@map("suppliers")
 }
@@ -93,18 +93,18 @@ model DailyStock {
   previousStock   Decimal?      @map("previous_stock") @db.Decimal(10, 3)
   date            DateTime      @db.Date
 
+  @@unique([inventoryItemId, date])
   @@index([inventoryItemId])
   @@index([date])
-  @@unique([inventoryItemId, date])
   @@map("daily_stocks")
 }
 
 model PurchaseListSuggestion {
-  id                String        @id @default(uuid())
-  inventoryItemId   String        @map("inventory_item_id")
-  inventoryItem     InventoryItem @relation(fields: [inventoryItemId], references: [id])
-  supplierId        String?       @map("supplier_id")
-  supplier          Supplier?     @relation(fields: [supplierId], references: [id])
+  id                String         @id @default(uuid())
+  inventoryItemId   String         @map("inventory_item_id")
+  inventoryItem     InventoryItem  @relation(fields: [inventoryItemId], references: [id])
+  supplierId        String?        @map("supplier_id")
+  supplier          Supplier?      @relation(fields: [supplierId], references: [id])
   suggestedQuantity Decimal        @map("suggested_quantity") @db.Decimal(10, 3)
   status            PurchaseStatus @default(PENDING)
   createdAt         DateTime       @default(now()) @map("created_at")
@@ -117,14 +117,14 @@ model PurchaseListSuggestion {
 }
 
 model Purchase {
-  id           String   @id @default(uuid())
-  userId       String   @map("user_id")
-  user         User     @relation(fields: [userId], references: [id])
-  supplierId   String   @map("supplier_id")
-  supplier     Supplier @relation(fields: [supplierId], references: [id])
-  purchaseDate DateTime @map("purchase_date") @db.Date
-  total        Decimal  @db.Decimal(10, 2)
-  createdAt    DateTime @default(now()) @map("created_at")
+  id           String         @id @default(uuid())
+  userId       String         @map("user_id")
+  user         User           @relation(fields: [userId], references: [id])
+  supplierId   String         @map("supplier_id")
+  supplier     Supplier       @relation(fields: [supplierId], references: [id])
+  purchaseDate DateTime       @map("purchase_date") @db.Date
+  total        Decimal        @db.Decimal(10, 2)
+  createdAt    DateTime       @default(now()) @map("created_at")
   items        PurchaseItem[]
   receipt      Receipt?
 
