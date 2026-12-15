@@ -1,7 +1,9 @@
 import "dotenv/config";
-import { PrismaClient, PurchaseStatus } from "@/app/generated/prisma/client";
+import { PrismaClient, PurchaseStatus, UserRole } from "@/app/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import bcrypt from "bcryptjs";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
@@ -54,27 +56,87 @@ function daysAgo(days: number): Date {
   );
 }
 
+// Seed receipts are real files in the same folder the upload endpoint uses
+// (uploads/receipts), so GET /purchases/{id}/receipt/file can return them.
+const RECEIPTS_FOLDER = "uploads/receipts";
+
+// A small one-page PDF with a few lines of text (a stand-in for a scanned receipt).
+function receiptPdf(lines: string[]): Buffer {
+  // text in a PDF string must escape ( ) and backslash
+  const text = lines
+    .map((line, i) => `BT /F1 12 Tf 50 ${780 - i * 18} Td (${line.replace(/[()\\]/g, "\\$&")}) Tj ET`)
+    .join("\n");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${Buffer.byteLength(text)} >>\nstream\n${text}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((object, i) => {
+    offsets.push(Buffer.byteLength(pdf));
+    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  // the cross-reference table lists where each object starts (byte offsets)
+  const xref = Buffer.byteLength(pdf);
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  pdf += offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf);
+}
+
+// Writes the seed receipt files (overwriting them on every run) and returns their paths.
+async function writeSeedReceipts(
+  receipts: { name: string; lines: string[] }[],
+): Promise<string[]> {
+  await mkdir(path.join(process.cwd(), RECEIPTS_FOLDER), { recursive: true });
+  const paths: string[] = [];
+  for (const receipt of receipts) {
+    const filePath = `${RECEIPTS_FOLDER}/${receipt.name}`;
+    await writeFile(path.join(process.cwd(), filePath), receiptPdf(receipt.lines));
+    paths.push(filePath);
+  }
+  return paths;
+}
+
 async function main() {
   const today = daysAgo(0);
   const yesterday = daysAgo(1);
   // Hash once, outside the transaction. Login must verify with bcrypt.compare().
   const passwordHash = await bcrypt.hash(SEED_PASSWORD, BCRYPT_ROUNDS);
+  // files are written before the transaction (the file system is not part of it)
+  const [wholesaleReceipt, greenFarmReceipt] = await writeSeedReceipts([
+    {
+      name: "seed-wholesale-foods-001.pdf",
+      lines: ["Wholesale Foods", "Seed receipt", "Chicken breast 18 kg x 6.50 = 117.00", "Long-grain rice 25 kg x 2.25 = 56.25", "Total: 173.25"],
+    },
+    {
+      name: "seed-green-farm-001.pdf",
+      lines: ["Green Farm Co-op", "Seed receipt", "Apples 10 kg x 3.10 = 31.00", "Whole milk 12 L x 1.25 = 15.00", "Total: 46.00"],
+    },
+  ]);
 
   await prisma.$transaction(async (tx) => {
     const owner = await tx.user.upsert({
       where: { email: "owner@example.test" },
-      update: { password: passwordHash },
+      update: { password: passwordHash, name: "Owner", role: UserRole.MANAGER },
       create: {
         email: "owner@example.test",
         password: passwordHash,
+        name: "Owner",
+        role: UserRole.MANAGER,
       },
     });
     const buyer = await tx.user.upsert({
       where: { email: "buyer@example.test" },
-      update: { password: passwordHash },
+      update: { password: passwordHash, name: "Buyer", role: UserRole.STAFF },
       create: {
         email: "buyer@example.test",
         password: passwordHash,
+        name: "Buyer",
+        role: UserRole.STAFF,
       },
     });
 
@@ -391,13 +453,13 @@ async function main() {
       {
         id: ids.receipt[0],
         purchaseId: ids.purchase[0],
-        file: "receipts/wholesale-foods-001.pdf",
+        file: wholesaleReceipt,
         uploadedAt: daysAgo(5),
       },
       {
         id: ids.receipt[1],
         purchaseId: ids.purchase[1],
-        file: "receipts/green-farm-001.pdf",
+        file: greenFarmReceipt,
         uploadedAt: daysAgo(2),
       },
     ];

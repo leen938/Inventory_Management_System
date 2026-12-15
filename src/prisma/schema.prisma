@@ -17,10 +17,23 @@ enum PurchaseStatus {
   PURCHASED
 }
 
+enum UserRole {
+  MANAGER
+  STAFF
+}
+
+enum ReceiptStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
 model User {
   id        String     @id @default(uuid())
+  name      String
   email     String     @unique
   password  String
+  role      UserRole   @default(STAFF)
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
   purchases Purchase[]
@@ -35,6 +48,7 @@ model Category {
   parent         Category?       @relation("CategoryHierarchy", fields: [parentId], references: [id])
   children       Category[]      @relation("CategoryHierarchy")
   inventoryItems InventoryItem[]
+  createdAt      DateTime        @default(now()) @map("created_at")
 
   @@map("categories")
 }
@@ -77,7 +91,7 @@ model InventoryItemSupplier {
   supplierId      String        @map("supplier_id")
   inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
   supplier        Supplier      @relation(fields: [supplierId], references: [id])
-  price           Decimal?      @db.Decimal(10, 2)
+  price           Decimal       @db.Decimal(10, 2)
   isPreferred     Boolean       @default(false) @map("is_preferred")
 
   @@id([inventoryItemId, supplierId])
@@ -92,6 +106,8 @@ model DailyStock {
   currentStock    Decimal       @map("current_stock") @db.Decimal(10, 3)
   previousStock   Decimal?      @map("previous_stock") @db.Decimal(10, 3)
   date            DateTime      @db.Date
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime?     @map("updated_at")
 
   @@unique([inventoryItemId, date])
   @@index([inventoryItemId])
@@ -148,11 +164,23 @@ model PurchaseItem {
 }
 
 model Receipt {
-  id         String    @id @default(uuid())
-  purchaseId String    @unique @map("purchase_id")
-  purchase   Purchase  @relation(fields: [purchaseId], references: [id])
-  file       String
-  uploadedAt DateTime? @map("uploaded_at")
+  id               String        @id @default(uuid())
+  purchaseId       String        @unique @map("purchase_id")
+  purchase         Purchase      @relation(fields: [purchaseId], references: [id])
+  file             String
+  extractedText    String?       @map("extracted_text")
+  processingStatus ReceiptStatus @default(PENDING) @map("processing_status")
+  uploadedAt       DateTime?     @map("uploaded_at")
 
   @@map("receipts")
+}
+
+model LoginAttempt {
+  id          String   @id @default(uuid())
+  email       String
+  ip          String
+  attemptedAt DateTime @default(now()) @map("attempted_at")
+
+  @@index([email, ip, attemptedAt])
+  @@map("login_attempts")
 }
