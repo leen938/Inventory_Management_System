@@ -1,6 +1,7 @@
 import "dotenv/config";
-import { PrismaClient } from "@/app/generated/prisma/client";
+import { PrismaClient, PurchaseStatus } from "@/app/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import bcrypt from "bcryptjs";
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
@@ -27,11 +28,6 @@ const ids = {
     wholesaleFoods: "60000000-0000-4000-8000-000000000002",
     greenFarm: "60000000-0000-4000-8000-000000000003",
   },
-  dailyStock: Array.from(
-    { length: 10 },
-    (_, index) =>
-      `70000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
-  ),
   suggestion: [
     "80000000-0000-4000-8000-000000000001",
     "80000000-0000-4000-8000-000000000002",
@@ -48,6 +44,9 @@ const ids = {
   ],
 };
 
+const SEED_PASSWORD = "seed-demo-password";
+const BCRYPT_ROUNDS = 12;
+
 function daysAgo(days: number): Date {
   const date = new Date();
   return new Date(
@@ -56,25 +55,26 @@ function daysAgo(days: number): Date {
 }
 
 async function main() {
-  const now = new Date();
   const today = daysAgo(0);
   const yesterday = daysAgo(1);
+  // Hash once, outside the transaction. Login must verify with bcrypt.compare().
+  const passwordHash = await bcrypt.hash(SEED_PASSWORD, BCRYPT_ROUNDS);
 
   await prisma.$transaction(async (tx) => {
     const owner = await tx.user.upsert({
       where: { email: "owner@example.test" },
-      update: { password: "seed-demo-password" },
+      update: { password: passwordHash },
       create: {
         email: "owner@example.test",
-        password: "seed-demo-password",
+        password: passwordHash,
       },
     });
     const buyer = await tx.user.upsert({
       where: { email: "buyer@example.test" },
-      update: { password: "seed-demo-password" },
+      update: { password: passwordHash },
       create: {
         email: "buyer@example.test",
-        password: "seed-demo-password",
+        password: passwordHash,
       },
     });
 
@@ -121,7 +121,7 @@ async function main() {
       await tx.supplier.upsert({
         where: { id },
         update: data,
-        create: { id, ...data, createdAt: now },
+        create: supplier,
       });
     }
 
@@ -135,7 +135,6 @@ async function main() {
         unit: "kg",
         lastPurchaseDate: daysAgo(5),
         lastPurchasePrice: "6.50",
-        createdAt: now,
       },
       {
         id: ids.item.rice,
@@ -146,7 +145,6 @@ async function main() {
         unit: "kg",
         lastPurchaseDate: daysAgo(5),
         lastPurchasePrice: "2.25",
-        createdAt: now,
       },
       {
         id: ids.item.apples,
@@ -157,7 +155,6 @@ async function main() {
         unit: "kg",
         lastPurchaseDate: daysAgo(2),
         lastPurchasePrice: "3.10",
-        createdAt: now,
       },
       {
         id: ids.item.oliveOil,
@@ -168,7 +165,6 @@ async function main() {
         unit: "L",
         lastPurchaseDate: daysAgo(12),
         lastPurchasePrice: "8.95",
-        createdAt: now,
       },
       {
         id: ids.item.milk,
@@ -179,7 +175,6 @@ async function main() {
         unit: "L",
         lastPurchaseDate: daysAgo(2),
         lastPurchasePrice: "1.25",
-        createdAt: now,
       },
     ];
 
@@ -248,7 +243,8 @@ async function main() {
       { itemId: ids.item.milk, today: "8", yesterday: "7" },
     ];
 
-    let dailyStockIndex = 0;
+    // Upsert on the (inventoryItemId, date) unique key rather than a fixed id:
+    // dates are relative to "today", so id-based upserts would collide on later days.
     for (const stock of dailyStocks) {
       for (const snapshot of [
         {
@@ -262,17 +258,23 @@ async function main() {
           date: today,
         },
       ]) {
-        const id = ids.dailyStock[dailyStockIndex++];
-        const data = {
-          inventoryItemId: stock.itemId,
-          currentStock: snapshot.currentStock,
-          previousStock: snapshot.previousStock,
-          date: snapshot.date,
-        };
         await tx.dailyStock.upsert({
-          where: { id },
-          update: data,
-          create: { id, ...data },
+          where: {
+            inventoryItemId_date: {
+              inventoryItemId: stock.itemId,
+              date: snapshot.date,
+            },
+          },
+          update: {
+            currentStock: snapshot.currentStock,
+            previousStock: snapshot.previousStock,
+          },
+          create: {
+            inventoryItemId: stock.itemId,
+            currentStock: snapshot.currentStock,
+            previousStock: snapshot.previousStock,
+            date: snapshot.date,
+          },
         });
       }
     }
@@ -283,24 +285,21 @@ async function main() {
         inventoryItemId: ids.item.chicken,
         supplierId: ids.supplier.wholesaleFoods,
         suggestedQuantity: "6",
-        status: "PENDING",
-        createdAt: now,
+        status: PurchaseStatus.PENDING,
       },
       {
         id: ids.suggestion[1],
         inventoryItemId: ids.item.apples,
         supplierId: null,
         suggestedQuantity: "2",
-        status: "PENDING",
-        createdAt: now,
+        status: PurchaseStatus.PENDING,
       },
       {
         id: ids.suggestion[2],
         inventoryItemId: ids.item.oliveOil,
         supplierId: ids.supplier.cityMarket,
         suggestedQuantity: "1.5",
-        status: "ORDERED",
-        createdAt: daysAgo(1),
+        status: PurchaseStatus.PURCHASED,
       },
     ];
 
@@ -320,7 +319,6 @@ async function main() {
         supplierId: ids.supplier.wholesaleFoods,
         purchaseDate: daysAgo(5),
         total: "173.25",
-        createdAt: now,
       },
       {
         id: ids.purchase[1],
@@ -328,7 +326,6 @@ async function main() {
         supplierId: ids.supplier.greenFarm,
         purchaseDate: daysAgo(2),
         total: "46.00",
-        createdAt: now,
       },
       {
         id: ids.purchase[2],
@@ -336,7 +333,6 @@ async function main() {
         supplierId: ids.supplier.cityMarket,
         purchaseDate: today,
         total: "35.80",
-        createdAt: now,
       },
     ];
 

@@ -11,6 +11,12 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+enum PurchaseStatus {
+  PENDING
+  PURCHASED
+}
+
 model User {
   id  String  @id @default(uuid())
   email     String   @unique
@@ -38,18 +44,18 @@ model InventoryItem {
   name              String
   categoryId        String   @map("category_id")
   category          Category @relation(fields: [categoryId], references: [id])
-  stock             Decimal
-  minStock          Decimal  @map("min_stock")
+  stock             Decimal  @db.Decimal(10, 3)
+  minStock          Decimal  @map("min_stock") @db.Decimal(10, 3)
   unit              String
   lastPurchaseDate  DateTime? @map("last_purchase_date") @db.Date
-  lastPurchasePrice Decimal?  @map("last_purchase_price")
-  createdAt         DateTime? @map("created_at")
+  lastPurchasePrice Decimal?  @map("last_purchase_price") @db.Decimal(10, 2)
+  createdAt         DateTime  @default(now()) @map("created_at")
   suppliers         InventoryItemSupplier[]
   dailyStocks       DailyStock[]
   purchaseSuggestions PurchaseListSuggestion[]
   purchaseItems     PurchaseItem[]
 
-  @@index([name, categoryId])
+  @@unique([name, categoryId])
   @@map("inventory_items")
 }
 
@@ -58,7 +64,7 @@ model Supplier {
   name        String
   phoneNumber String?   @map("phone_number")
   location    String?
-  createdAt   DateTime? @map("created_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
   inventoryItems InventoryItemSupplier[]
   purchaseSuggestions PurchaseListSuggestion[]
   purchases Purchase[]
@@ -71,7 +77,7 @@ model InventoryItemSupplier {
   supplierId      String        @map("supplier_id")
   inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
   supplier        Supplier      @relation(fields: [supplierId], references: [id])
-  price           Decimal?
+  price           Decimal?      @db.Decimal(10, 2)
   isPreferred     Boolean       @default(false) @map("is_preferred")
 
   @@id([inventoryItemId, supplierId])
@@ -83,13 +89,13 @@ model DailyStock {
   id              String        @id @default(uuid())
   inventoryItemId String        @map("inventory_item_id")
   inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
-  currentStock    Decimal       @map("current_stock")
-  previousStock   Decimal?      @map("previous_stock")
+  currentStock    Decimal       @map("current_stock") @db.Decimal(10, 3)
+  previousStock   Decimal?      @map("previous_stock") @db.Decimal(10, 3)
   date            DateTime      @db.Date
 
   @@index([inventoryItemId])
   @@index([date])
-  @@index([inventoryItemId, date])
+  @@unique([inventoryItemId, date])
   @@map("daily_stocks")
 }
 
@@ -99,9 +105,9 @@ model PurchaseListSuggestion {
   inventoryItem     InventoryItem @relation(fields: [inventoryItemId], references: [id])
   supplierId        String?       @map("supplier_id")
   supplier          Supplier?     @relation(fields: [supplierId], references: [id])
-  suggestedQuantity Decimal       @map("suggested_quantity")
-  status            String        @default("PENDING")
-  createdAt         DateTime?     @map("created_at")
+  suggestedQuantity Decimal        @map("suggested_quantity") @db.Decimal(10, 3)
+  status            PurchaseStatus @default(PENDING)
+  createdAt         DateTime       @default(now()) @map("created_at")
 
   @@index([inventoryItemId])
   @@index([supplierId])
@@ -117,8 +123,8 @@ model Purchase {
   supplierId   String   @map("supplier_id")
   supplier     Supplier @relation(fields: [supplierId], references: [id])
   purchaseDate DateTime @map("purchase_date") @db.Date
-  total        Decimal
-  createdAt    DateTime? @map("created_at")
+  total        Decimal  @db.Decimal(10, 2)
+  createdAt    DateTime @default(now()) @map("created_at")
   items        PurchaseItem[]
   receipt      Receipt?
 
@@ -133,8 +139,8 @@ model PurchaseItem {
   purchase        Purchase      @relation(fields: [purchaseId], references: [id])
   inventoryItemId String        @map("inventory_item_id")
   inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
-  quantity        Decimal
-  price           Decimal
+  quantity        Decimal       @db.Decimal(10, 3)
+  price           Decimal       @db.Decimal(10, 2)
 
   @@id([purchaseId, inventoryItemId])
   @@index([inventoryItemId])
