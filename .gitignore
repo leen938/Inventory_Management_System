@@ -41,3 +41,6 @@ yarn-error.log*
 next-env.d.ts
 
 src/app/generated/prisma
+
+# uploaded receipt files (POST /api/purchases/{id}/receipt)
+/uploads
