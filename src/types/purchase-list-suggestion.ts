@@ -1,0 +1,40 @@
+import z from "zod";
+
+// largest value a DECIMAL(10,3) column can hold
+const MAX_QUANTITY = 9999999.999;
+
+export const purchaseListSuggestionValidationSchema = z.object({
+    inventory_item_id: z.uuid(),
+    supplier_id: z.uuid().nullable().optional(),
+    suggested_quantity: z.number().positive().max(MAX_QUANTITY),
+});
+
+export const purchaseListSuggestionUpdateValidationSchema = z.object({
+    supplier_id: z.uuid().nullable().optional(),
+    suggested_quantity: z.number().min(0).max(MAX_QUANTITY).optional(),
+    status: z.enum(["pending", "purchased"]).optional(),
+});
+
+// GET /purchase-list-suggestions query parameters
+export const purchaseListSuggestionQueryValidationSchema = z.object({
+    status: z.enum(["pending", "purchased"]).optional(),
+    supplier_id: z.uuid().optional(),
+});
+
+export type PurchaseListSuggestion = z.infer<typeof purchaseListSuggestionValidationSchema>;
+export type PurchaseListSuggestionUpdate = z.infer<typeof purchaseListSuggestionUpdateValidationSchema>;
+export type PurchaseListSuggestionQuery = z.infer<typeof purchaseListSuggestionQueryValidationSchema>;
+
+// spec: PurchaseListSuggestionItem
+export type SafePurchaseListSuggestion = {
+    id: string;
+    inventory_item_id: string;
+    item_name: string;
+    supplier_id: string | null;
+    current_stock: number;
+    min_stock: number;
+    suggested_quantity: number;
+    unit: string;
+    status: "pending" | "purchased";
+    created_at: Date;
+};
