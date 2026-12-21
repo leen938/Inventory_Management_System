@@ -1,6 +1,6 @@
 import notFoundException from "@/exceptions/not-found-exceptions";
 import { inventoryItemRepository } from "@/repository/inventory-item-repository";
-import { InventoryItem, InventoryItemQuery, InventoryItemUpdate, SafeInventoryItem, SafePriceHistoryEntry } from "@/types/inventory-item";
+import { InventoryItem, InventoryItemQuery, InventoryItemUpdate, PriceHistoryQuery, SafeInventoryItem, SafePriceHistoryEntry } from "@/types/inventory-item";
 
 
 
@@ -38,10 +38,10 @@ export class InventoryItemService {
         await inventoryItemRepository.deleteInventoryItem(id);
     }
 
-    static async getPriceHistory(id: string): Promise<SafePriceHistoryEntry[]> {
+    static async getPriceHistory(id: string, query: PriceHistoryQuery): Promise<SafePriceHistoryEntry[]> {
         // 404 if the item does not exist
         await InventoryItemService.getInventoryItemById(id);
-        const history = await inventoryItemRepository.getPriceHistory(id);
+        const history = await inventoryItemRepository.getPriceHistory(id, query);
         return history;
     }
 }

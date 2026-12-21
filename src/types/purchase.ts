@@ -1,11 +1,7 @@
 import z from "zod";
+import { MAX_PURCHASE_LINES, MAX_QUANTITY, money } from "@/lib/limits";
+import { paginationSchema } from "@/lib/pagination";
 import { SafeReceipt } from "@/types/receipt";
-
-// largest value a DECIMAL(10,3) column can hold
-const MAX_QUANTITY = 9999999.999;
-
-// spec Money: a decimal string, never a float. DECIMAL(10,2) holds at most 8 digits before the point
-const money = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/, "must be a money amount as a string, like \"4.10\"");
 
 export const purchaseValidationSchema = z.object({
     supplier_id: z.uuid(),
@@ -14,7 +10,7 @@ export const purchaseValidationSchema = z.object({
         inventory_item_id: z.uuid(),
         quantity: z.number().positive().max(MAX_QUANTITY),
         price: money,
-    })).min(1)
+    })).min(1).max(MAX_PURCHASE_LINES)
         // the database stores one line per item per purchase
         .refine((items) => new Set(items.map((i) => i.inventory_item_id)).size === items.length, "Each inventory_item_id may appear only once"),
 });
@@ -25,12 +21,12 @@ export const purchaseQueryValidationSchema = z.object({
     start_date: z.iso.date().optional(),
     end_date: z.iso.date().optional(),
     supplier_id: z.uuid().optional(),
-}).refine((q) => !q.start_date || !q.end_date || q.start_date <= q.end_date, {
+}).extend(paginationSchema.shape).refine((q) => !q.start_date || !q.end_date || q.start_date <= q.end_date, {
     message: "start_date must be on or before end_date",
     path: ["end_date"],
 });
 
-export type Purchase =z.infer<typeof purchaseValidationSchema>;
+export type Purchase = z.infer<typeof purchaseValidationSchema>;
 export type PurchaseQuery = z.infer<typeof purchaseQueryValidationSchema>;
 
 // spec: PurchaseItem

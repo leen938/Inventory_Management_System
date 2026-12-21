@@ -1,25 +1,26 @@
-import categoryInUseException from "@/exceptions/category-in-use-exceptions";
+import inUseException from "@/exceptions/in-use-exceptions";
 import invalidParentException from "@/exceptions/invalid-parent-exceptions";
 import notFoundException from "@/exceptions/not-found-exceptions";
 import prisma from "@/lib/db";
-import { Prisma } from "@/app/generated/prisma/client";
+import { Category as CategoryRow, Prisma } from "@/app/generated/prisma/client";
 import { SafeCategory } from "@/types/category";
 
 
 
 export class categoryRepository {
+    // not paginated: categories are a small list the client needs whole to build the tree
     static async getCategories(): Promise<SafeCategory[]> {
         const categories = await prisma.category.findMany({
-            orderBy: { name: "asc" },
+            orderBy: [{ name: "asc" }, { id: "asc" }],
         });
-        return categories;
+        return categories.map(categoryRepository.toSafeCategory);
     }
 
     static async getCategoryById(id: string): Promise<SafeCategory | null> {
         const category = await prisma.category.findUnique({
             where: { id },
         });
-        return category;
+        return category ? categoryRepository.toSafeCategory(category) : null;
     }
 
     static async createCategory(data: { name: string; parentId: string | null }): Promise<SafeCategory> {
@@ -30,7 +31,7 @@ export class categoryRepository {
                     parentId: data.parentId,
                 },
             });
-            return category;
+            return categoryRepository.toSafeCategory(category);
         }
         catch (err) {
             // P2003 = foreign key failed: the parent was deleted after the service checked it
@@ -51,7 +52,7 @@ export class categoryRepository {
                     parentId: data.parentId,
                 },
             });
-            return category;
+            return categoryRepository.toSafeCategory(category);
         }
         catch (err) {
             // P2025 = the category was deleted after the service checked it
@@ -76,13 +77,13 @@ export class categoryRepository {
 
                 const inventoryItems = await tx.inventoryItem.count({ where: { categoryId: id } });
                 if (inventoryItems > 0) {
-                    throw new categoryInUseException("Category has inventory items and cannot be deleted");
+                    throw new inUseException("Category has inventory items and cannot be deleted");
                 }
 
                 // the db would NOT block this one: it sets the subcategories' parentId to NULL
                 const subcategories = await tx.category.count({ where: { parentId: id } });
                 if (subcategories > 0) {
-                    throw new categoryInUseException("Category has subcategories and cannot be deleted");
+                    throw new inUseException("Category has subcategories and cannot be deleted");
                 }
 
                 await tx.category.delete({ where: { id } });
@@ -91,9 +92,19 @@ export class categoryRepository {
         catch (err) {
             // P2003 = an inventory item still points at the category
             if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2003") {
-                throw new categoryInUseException("Category has inventory items and cannot be deleted");
+                throw new inUseException("Category has inventory items and cannot be deleted");
             }
             throw err;
         }
+    }
+
+    // database row -> the spec's Category
+    static toSafeCategory(category: CategoryRow): SafeCategory {
+        return {
+            id: category.id,
+            name: category.name,
+            parent_category_id: category.parentId,
+            created_at: category.createdAt,
+        };
     }
 }

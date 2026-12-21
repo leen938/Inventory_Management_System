@@ -1,44 +1,32 @@
-import uniqueException from "@/exceptions/unique-exceptions";
+import { errorResponse, parseJsonBody, requireManager } from "@/lib/http";
 import { UserService } from "@/services/user-service";
 import { userValidationSchema } from "@/types/user";
 import { NextRequest, NextResponse } from "next/server";
-import { formatZodError } from "@/lib/zod";
 
 
-//POST /api/users router(controller) ==> handles request and response validatio/formting/handling errors and responses
-//service => handles business logic
-//repository => data access layer: everything related to the db and prisma
-//manager only: proxy.ts answers 401/403 before this runs
 
+// Layers used by every route:
+// route (this file) => reads and validates the request, turns results and errors into responses
+// service           => business rules
+// repository        => database access (Prisma)
 
+//POST /api/users => manager only (proxy.ts, checked again here); 409 when the email is taken
 export async function POST(request: NextRequest) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ detail: "Request body must be valid JSON" }, { status: 400 });
-  }
-
-
-
- //validation
- const parsedData = userValidationSchema.safeParse(body)
- if (!parsedData.success) {
-  const detail = formatZodError(parsedData.error);
-  return NextResponse.json({ detail }, { status: 400 })
- }
-
-
-  try {
-    const user = await UserService.createUser(parsedData.data)
-
-    return NextResponse.json(user, { status: 201 });
-  } catch (err) {
-
-    console.error(err);
-    if (err instanceof uniqueException) {
-      return NextResponse.json({ detail: err.message }, { status: 409 });
+    const forbidden = requireManager(request);
+    if (forbidden) {
+        return forbidden;
     }
-    return NextResponse.json({ detail: "Internal server error" }, { status: 500 })
-  }
+
+    const body = await parseJsonBody(request, userValidationSchema);
+    if (body.response) {
+        return body.response;
+    }
+
+    try {
+        const user = await UserService.createUser(body.data);
+
+        return NextResponse.json(user, { status: 201 });
+    } catch (err) {
+        return errorResponse(err);
+    }
 }

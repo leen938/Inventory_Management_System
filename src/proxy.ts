@@ -1,3 +1,4 @@
+import { getJwtKey, JWT_ALGORITHM } from "@/lib/jwt";
 import { jwtVerify } from "jose";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -5,7 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 // Runs before every /api route (Next.js proxy).
 // 401: no token, or the token is invalid or expired.
-// 403: a staff user calls a "Manager only" route.
+// 403: a staff user calls a "Manager only" route (the routes check the role again themselves).
 // Otherwise the route gets the caller in the x-user-id and x-user-role headers.
 export async function proxy(request: NextRequest) {
     const path = request.nextUrl.pathname;
@@ -21,9 +22,12 @@ export async function proxy(request: NextRequest) {
         return NextResponse.next({ request: { headers } });
     }
 
-    // without a secret every token would be signed with the text "undefined"
-    if (!process.env.JWT_SECRET) {
-        console.error("JWT_SECRET is not set");
+    // without a (long enough) secret no token can be checked safely
+    let key: Uint8Array;
+    try {
+        key = getJwtKey();
+    } catch (err) {
+        console.error(err);
         return NextResponse.json({ detail: "Internal server error" }, { status: 500 });
     }
 
@@ -34,11 +38,15 @@ export async function proxy(request: NextRequest) {
     }
 
     let userId: string;
-    let role: string;
+    let role: "manager" | "staff";
     try {
-        const { payload } = await jwtVerify(token, new TextEncoder().encode(process.env.JWT_SECRET), { algorithms: ["HS256"] });
-        userId = String(payload.sub);
-        role = String(payload.role);
+        const { payload } = await jwtVerify(token, key, { algorithms: [JWT_ALGORITHM] });
+        // a token must name its user and one of the two roles
+        if (typeof payload.sub !== "string" || !payload.sub || (payload.role !== "manager" && payload.role !== "staff")) {
+            throw new Error("token is missing sub or role");
+        }
+        userId = payload.sub;
+        role = payload.role;
     } catch {
         return NextResponse.json({ detail: "Invalid or expired token" }, { status: 401 });
     }

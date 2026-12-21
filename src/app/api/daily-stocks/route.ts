@@ -1,56 +1,39 @@
-import notFoundException from "@/exceptions/not-found-exceptions";
+import { errorResponse, parseJsonBody, parseSearchParams } from "@/lib/http";
 import { DailyStockService } from "@/services/daily-stock-service";
 import { dailyStockQueryValidationSchema, dailyStockValidationSchema } from "@/types/daily-stock";
 import { NextRequest, NextResponse } from "next/server";
-import { formatZodError } from "@/lib/zod";
 
 
 
-//GET /api/daily-stocks?date=&category_id=
+//GET /api/daily-stocks?date=&category_id=&limit=&offset=
 export async function GET(request: NextRequest) {
-    //validation
-    const parsedQuery = dailyStockQueryValidationSchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
-    if (!parsedQuery.success) {
-        const detail = formatZodError(parsedQuery.error);
-        return NextResponse.json({ detail }, { status: 400 });
+    const query = parseSearchParams(request, dailyStockQueryValidationSchema);
+    if (query.response) {
+        return query.response;
     }
 
     try {
-        const records = await DailyStockService.getDailyStocks(parsedQuery.data);
+        const records = await DailyStockService.getDailyStocks(query.data);
 
         return NextResponse.json(records, { status: 200 });
     } catch (err) {
-        console.error(err);
-        return NextResponse.json({ detail: "Internal server error" }, { status: 500 });
+        return errorResponse(err);
     }
 }
 
 //POST /api/daily-stocks => count one item for today
 //201 = new record, 200 = today's record already existed and was updated
 export async function POST(request: NextRequest) {
-    let body: unknown;
-    try {
-        body = await request.json();
-    } catch {
-        return NextResponse.json({ detail: "Request body must be valid JSON" }, { status: 400 });
-    }
-
-    //validation
-    const parsedData = dailyStockValidationSchema.safeParse(body);
-    if (!parsedData.success) {
-        const detail = formatZodError(parsedData.error);
-        return NextResponse.json({ detail }, { status: 400 });
+    const body = await parseJsonBody(request, dailyStockValidationSchema);
+    if (body.response) {
+        return body.response;
     }
 
     try {
-        const result = await DailyStockService.recordDailyStock(parsedData.data);
+        const result = await DailyStockService.recordDailyStock(body.data);
 
         return NextResponse.json(result.record, { status: result.created ? 201 : 200 });
     } catch (err) {
-        console.error(err);
-        if (err instanceof notFoundException) {
-            return NextResponse.json({ detail: err.message }, { status: 404 });
-        }
-        return NextResponse.json({ detail: "Internal server error" }, { status: 500 });
+        return errorResponse(err);
     }
 }

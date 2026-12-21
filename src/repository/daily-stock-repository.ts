@@ -15,7 +15,9 @@ export class dailyStockRepository {
                 inventoryItem: query.category_id ? { categoryId: query.category_id } : undefined,
             },
             include: { inventoryItem: true },
-            orderBy: [{ date: "desc" }, { inventoryItem: { name: "asc" } }],
+            orderBy: [{ date: "desc" }, { inventoryItem: { name: "asc" } }, { id: "asc" }],
+            take: query.limit,
+            skip: query.offset,
         });
         return records.map(dailyStockRepository.toSafeDailyStock);
     }
@@ -42,33 +44,43 @@ export class dailyStockRepository {
                 throw new notFoundException(`Inventory item ${missing} not found`);
             }
 
+            // read everything the loop needs up front (a few queries for the whole check,
+            // instead of several per item)
+            const dbDate = toDbDate(date);
+            const [items, existingRecords, previousDayRecords, pendingSuggestions] = await Promise.all([
+                tx.inventoryItem.findMany({ where: { id: { in: ids } } }),
+                tx.dailyStock.findMany({ where: { inventoryItemId: { in: ids }, date: dbDate } }),
+                // a past date: item.stock is today's value, not that day's, so previous_stock
+                // is the count of the day before (empty when there is none)
+                isToday ? [] : tx.dailyStock.findMany({
+                    where: { inventoryItemId: { in: ids }, date: toDbDate(addDays(date, -1)) },
+                    select: { inventoryItemId: true, currentStock: true },
+                }),
+                isToday ? purchaseListSuggestionRepository.getPendingSuggestionIds(tx, ids) : new Map<string, string>(),
+            ]);
+            const itemById = new Map(items.map((item) => [item.id, item]));
+            const existingByItem = new Map(existingRecords.map((record) => [record.inventoryItemId, record]));
+            const previousDayByItem = new Map(previousDayRecords.map((record) => [record.inventoryItemId, record.currentStock]));
+
             const records: { record: SafeDailyStock; created: boolean }[] = [];
             let suggestionsUpdated = 0;
             for (const count of counts) {
-                const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: count.inventory_item_id } });
-                const existing = await tx.dailyStock.findUnique({
-                    where: { inventoryItemId_date: { inventoryItemId: item.id, date: toDbDate(date) } },
-                });
+                const item = itemById.get(count.inventory_item_id)!;
+                const existing = existingByItem.get(item.id);
 
                 const saved = existing
                     ? await tx.dailyStock.update({
                         where: { id: existing.id },
                         data: { currentStock: count.current_stock, updatedAt: new Date() },
-                        include: { inventoryItem: true },
                     })
                     : await tx.dailyStock.create({
                         data: {
                             inventoryItemId: item.id,
                             currentStock: count.current_stock,
-                            previousStock: isToday
-                                // today: the item's stock right before this count
-                                ? item.stock
-                                // a past date: item.stock is today's value, not that day's,
-                                // so use the count of the day before (empty when there is none)
-                                : await dailyStockRepository.getCountOn(tx, item.id, addDays(date, -1)),
-                            date: toDbDate(date),
+                            // today: the item's stock right before this count
+                            previousStock: isToday ? item.stock : previousDayByItem.get(item.id) ?? null,
+                            date: dbDate,
                         },
-                        include: { inventoryItem: true },
                     });
 
                 // Only a check for today changes the live stock and the purchase suggestions
@@ -80,12 +92,14 @@ export class dailyStockRepository {
                         data: { stock: count.current_stock },
                     });
 
+                    const pendingId = pendingSuggestions.get(item.id) ?? null;
                     if (saved.currentStock.lessThan(item.minStock)) {
                         // still low: create or update the pending suggestion
-                        await purchaseListSuggestionRepository.savePendingSuggestion(tx, current, item.minStock.minus(saved.currentStock));
+                        await purchaseListSuggestionRepository.savePendingSuggestion(tx, current, item.minStock.minus(saved.currentStock), pendingId);
                         suggestionsUpdated++;
-                    } else if (await purchaseListSuggestionRepository.removePendingSuggestion(tx, item.id)) {
+                    } else if (pendingId) {
                         // back at or above min_stock: the old pending suggestion is no longer needed
+                        await purchaseListSuggestionRepository.removePendingSuggestion(tx, item.id);
                         suggestionsUpdated++;
                     }
                 }
@@ -94,15 +108,6 @@ export class dailyStockRepository {
             }
             return { records, suggestionsUpdated };
         }, { timeout: 30000, maxWait: 10000 });
-    }
-
-    // the counted stock of an item on one date, or null when it was not counted that day
-    static async getCountOn(tx: Prisma.TransactionClient, inventoryItemId: string, date: string): Promise<Prisma.Decimal | null> {
-        const record = await tx.dailyStock.findUnique({
-            where: { inventoryItemId_date: { inventoryItemId, date: toDbDate(date) } },
-            select: { currentStock: true },
-        });
-        return record ? record.currentStock : null;
     }
 
     // database row (with its item) -> the spec's DailyStock

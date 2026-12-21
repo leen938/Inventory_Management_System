@@ -50,6 +50,8 @@ model Category {
   inventoryItems InventoryItem[]
   createdAt      DateTime        @default(now()) @map("created_at")
 
+  // counting subcategories (delete check) and walking the tree
+  @@index([parentId])
   @@map("categories")
 }
 
@@ -70,6 +72,8 @@ model InventoryItem {
   purchaseItems       PurchaseItem[]
 
   @@unique([name, categoryId])
+  // ?category_id= filter and the category delete check (the unique index above starts with name, so it cannot help)
+  @@index([categoryId])
   @@map("inventory_items")
 }
 
@@ -182,5 +186,7 @@ model LoginAttempt {
   attemptedAt DateTime @default(now()) @map("attempted_at")
 
   @@index([email, ip, attemptedAt])
+  // deleting old attempts (auth-repository.ts)
+  @@index([attemptedAt])
   @@map("login_attempts")
 }

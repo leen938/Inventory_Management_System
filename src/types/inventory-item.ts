@@ -1,14 +1,13 @@
 import z from "zod";
-
-// largest value a DECIMAL(10,3) column can hold
-const MAX_QUANTITY = 9999999.999;
+import { MAX_QUANTITY, searchText, shortText } from "@/lib/limits";
+import { paginationSchema } from "@/lib/pagination";
 
 export const inventoryItemValidationSchema = z.object({
-    name: z.string().trim().min(1),
+    name: shortText(),
     category_id: z.uuid(),
     stock: z.number().min(0).max(MAX_QUANTITY),
     min_stock: z.number().min(0).max(MAX_QUANTITY),
-    unit: z.string().trim().min(1),
+    unit: shortText(20),
 });
 
 // PATCH: every field is optional
@@ -16,14 +15,18 @@ export const inventoryItemUpdateValidationSchema = inventoryItemValidationSchema
 
 // GET /inventory-items query parameters
 export const inventoryItemQueryValidationSchema = z.object({
-    search: z.string().optional(),
+    search: searchText,
     category_id: z.uuid().optional(),
     status: z.enum(["good", "low_stock"]).optional(),
-});
+}).extend(paginationSchema.shape);
+
+// GET /inventory-items/{item_id}/price-history query parameters
+export const priceHistoryQueryValidationSchema = paginationSchema;
 
 export type InventoryItem = z.infer<typeof inventoryItemValidationSchema>;
 export type InventoryItemUpdate = z.infer<typeof inventoryItemUpdateValidationSchema>;
 export type InventoryItemQuery = z.infer<typeof inventoryItemQueryValidationSchema>;
+export type PriceHistoryQuery = z.infer<typeof priceHistoryQueryValidationSchema>;
 
 // spec: InventoryItem
 export type SafeInventoryItem = {

@@ -12,9 +12,10 @@ export const categoryUpdateValidationSchema = categoryValidationSchema.partial()
 export type Category = z.infer<typeof categoryValidationSchema>;
 export type CategoryUpdate = z.infer<typeof categoryUpdateValidationSchema>;
 
+// spec: Category
 export type SafeCategory = {
     id: string;
     name: string;
-    parentId: string | null;
-    createdAt: Date;
+    parent_category_id: string | null;
+    created_at: Date;
 };

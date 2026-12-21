@@ -1,10 +1,12 @@
 import z from "zod";
+import { searchText, shortText } from "@/lib/limits";
+import { paginationSchema } from "@/lib/pagination";
 import { SafeSupplierItem } from "@/types/supplier-item";
 
 export const supplierValidationSchema = z.object({
-    name: z.string().trim().min(1),
-    phone_number: z.string().trim().min(1).nullable().optional(),
-    location: z.string().trim().min(1).nullable().optional(),
+    name: shortText(),
+    phone_number: shortText(40).nullable().optional(),
+    location: shortText(200).nullable().optional(),
 });
 
 // PATCH: every field is optional
@@ -12,8 +14,8 @@ export const supplierUpdateValidationSchema = supplierValidationSchema.partial()
 
 // GET /suppliers query parameters
 export const supplierQueryValidationSchema = z.object({
-    search: z.string().optional(),
-});
+    search: searchText,
+}).extend(paginationSchema.shape);
 
 export type Supplier = z.infer<typeof supplierValidationSchema>;
 export type SupplierUpdate = z.infer<typeof supplierUpdateValidationSchema>;

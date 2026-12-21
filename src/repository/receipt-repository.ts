@@ -8,8 +8,12 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-// uploaded receipt files live here (outside public/, so they are not served to everyone)
-const RECEIPTS_FOLDER = path.join("uploads", "receipts");
+// Uploaded receipt files live in <project>/uploads/receipts (outside public/, so they are not served
+// to everyone). The database stores "uploads/receipts/<file name>". Paths on disk are always built as
+// path.join(process.cwd(), "uploads", "receipts", fileName) from a plain file name: that can never point
+// outside the folder, and the build only has to include that one folder.
+const STORED_PREFIX = "uploads/receipts/";
+const SAFE_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const EXTENSIONS: Record<string, string> = { "image/jpeg": ".jpg", "image/png": ".png", "application/pdf": ".pdf" };
 
 
@@ -24,7 +28,9 @@ export class receiptRepository {
                     supplierId: query.supplier_id,
                 },
             },
-            orderBy: { uploadedAt: "desc" },
+            orderBy: [{ uploadedAt: "desc" }, { id: "asc" }],
+            take: query.limit,
+            skip: query.offset,
         });
         return receipts.map(receiptRepository.toSafeReceipt);
     }
@@ -36,30 +42,35 @@ export class receiptRepository {
         return receipt ? receiptRepository.toSafeReceipt(receipt) : null;
     }
 
-    // writes the file to disk and returns its path, for example "uploads/receipts/<purchase id>-<uuid>.pdf"
+    // writes the file to disk and returns its stored path, for example "uploads/receipts/<purchase id>-<uuid>.pdf"
     // contentType is the type found from the file's bytes (see lib/file-type.ts)
     static async saveReceiptFile(purchaseId: string, content: Buffer, contentType: string): Promise<string> {
-        await mkdir(path.join(process.cwd(), RECEIPTS_FOLDER), { recursive: true });
-        const relativePath = path.join(RECEIPTS_FOLDER, `${purchaseId}-${randomUUID()}${EXTENSIONS[contentType] ?? ""}`);
-        await writeFile(path.join(process.cwd(), relativePath), content);
-        return relativePath.split(path.sep).join("/");
+        const fileName = `${purchaseId}-${randomUUID()}${EXTENSIONS[contentType] ?? ""}`;
+        await mkdir(path.join(process.cwd(), "uploads", "receipts"), { recursive: true });
+        await writeFile(path.join(process.cwd(), "uploads", "receipts", fileName), content);
+        return STORED_PREFIX + fileName;
     }
 
-    // reads a stored receipt file. null when it does not exist, or when the stored path
-    // points outside the receipts folder (a bad path in the database must not expose other files)
-    static async readReceiptFile(relativePath: string): Promise<{ content: Buffer; contentType: string; fileName: string } | null> {
-        const folder = path.resolve(process.cwd(), RECEIPTS_FOLDER);
-        const absolutePath = path.resolve(process.cwd(), relativePath);
-        if (!absolutePath.startsWith(folder + path.sep)) {
+    // "uploads/receipts/<file name>" -> the file name, or null for anything else
+    // (a bad path in the database must not expose other files)
+    static fileNameFromStoredPath(storedPath: string): string | null {
+        if (!storedPath.startsWith(STORED_PREFIX)) {
             return null;
         }
-        const contentType = Object.keys(EXTENSIONS).find((type) => EXTENSIONS[type] === path.extname(absolutePath).toLowerCase());
-        if (!contentType) {
+        const fileName = storedPath.slice(STORED_PREFIX.length);
+        return SAFE_FILE_NAME.test(fileName) ? fileName : null;
+    }
+
+    // reads a stored receipt file. null when it does not exist or the stored path is not a receipt file
+    static async readReceiptFile(storedPath: string): Promise<{ content: Buffer; contentType: string; fileName: string } | null> {
+        const fileName = receiptRepository.fileNameFromStoredPath(storedPath);
+        const contentType = fileName && Object.keys(EXTENSIONS).find((type) => EXTENSIONS[type] === path.extname(fileName).toLowerCase());
+        if (!fileName || !contentType) {
             return null;
         }
         try {
-            const content = await readFile(absolutePath);
-            return { content, contentType, fileName: path.basename(absolutePath) };
+            const content = await readFile(path.join(process.cwd(), "uploads", "receipts", fileName));
+            return { content, contentType, fileName };
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code === "ENOENT") {
                 return null;
@@ -68,8 +79,11 @@ export class receiptRepository {
         }
     }
 
-    static async deleteReceiptFile(relativePath: string): Promise<void> {
-        await rm(path.join(process.cwd(), relativePath), { force: true });
+    static async deleteReceiptFile(storedPath: string): Promise<void> {
+        const fileName = receiptRepository.fileNameFromStoredPath(storedPath);
+        if (fileName) {
+            await rm(path.join(process.cwd(), "uploads", "receipts", fileName), { force: true });
+        }
     }
 
     static async createReceipt(purchaseId: string, filePath: string): Promise<SafeReceipt> {

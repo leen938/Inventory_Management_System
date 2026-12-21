@@ -14,7 +14,9 @@ export class supplierRepository {
             where: {
                 name: query.search ? { contains: query.search, mode: "insensitive" } : undefined,
             },
-            orderBy: { name: "asc" },
+            orderBy: [{ name: "asc" }, { id: "asc" }],
+            take: query.limit,
+            skip: query.offset,
         });
         return suppliers.map(supplierRepository.toSafeSupplier);
     }

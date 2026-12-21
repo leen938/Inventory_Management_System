@@ -72,7 +72,7 @@ export class CategoryService {
                 }
                 break;
             }
-            currentId = current.parentId;
+            currentId = current.parent_category_id;
         }
     }
 }

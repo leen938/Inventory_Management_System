@@ -46,7 +46,9 @@ const ids = {
   ],
 };
 
-const SEED_PASSWORD = "seed-demo-password";
+// The demo users' password comes from the environment, never from the code: a password written
+// here would let anyone who has read the repository log in as the seeded manager.
+const SEED_PASSWORD = process.env.SEED_PASSWORD ?? "";
 const BCRYPT_ROUNDS = 12;
 
 function daysAgo(days: number): Date {
@@ -102,6 +104,9 @@ async function writeSeedReceipts(
 }
 
 async function main() {
+  if (SEED_PASSWORD.length < 8) {
+    throw new Error("Set SEED_PASSWORD (at least 8 characters) to the password the seeded demo users should get");
+  }
   const today = daysAgo(0);
   const yesterday = daysAgo(1);
   // Hash once, outside the transaction. Login must verify with bcrypt.compare().

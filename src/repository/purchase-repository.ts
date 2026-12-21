@@ -34,9 +34,16 @@ export class purchaseRepository {
                 supplierId: query.supplier_id,
             },
             include: purchaseDetails,
-            orderBy: [{ purchaseDate: "desc" }, { createdAt: "desc" }],
+            orderBy: [{ purchaseDate: "desc" }, { createdAt: "desc" }, { id: "asc" }],
+            take: query.limit,
+            skip: query.offset,
         });
         return purchases.map(purchaseRepository.toSafePurchase);
+    }
+
+    // a cheap existence check (getPurchaseById loads the lines and receipt too)
+    static async purchaseExists(id: string): Promise<boolean> {
+        return (await prisma.purchase.count({ where: { id } })) > 0;
     }
 
     static async getPurchaseById(id: string): Promise<SafePurchase | null> {

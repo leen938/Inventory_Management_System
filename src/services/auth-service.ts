@@ -5,6 +5,7 @@ import { userRepository } from "@/repository/user-repository";
 import { Login, SafeLogin } from "@/types/auth";
 import bcrypt from "bcryptjs";
 import { SignJWT } from "jose";
+import { getJwtKey, JWT_ALGORITHM } from "@/lib/jwt";
 
 // spec: after 5 failed attempts from the same email + IP within 15 minutes,
 // further attempts get 429 for 5 minutes.
@@ -27,8 +28,8 @@ const UNKNOWN_USER_HASH = bcrypt.hashSync("unknown-user-password", 12);
 
 export class AuthService {
     static async login(data: Login, ip: string): Promise<SafeLogin> {
-        // counted in lower case, so "Boss@x.com" and "boss@x.com" share one counter
-        const emailKey = data.email.toLowerCase();
+        // the email is already lower case (types/user.ts), so "Boss@x.com" and "boss@x.com" share one counter
+        const emailKey = data.email;
         const now = Date.now();
         const since = new Date(now - WINDOW_MS);
         const [byEmailAndIp, byEmail] = await Promise.all([
@@ -51,18 +52,14 @@ export class AuthService {
         }
         await authRepository.clearFailedAttempts(emailKey, ip);
 
-        // without a secret every token would be signed with the text "undefined"
-        if (!process.env.JWT_SECRET) {
-            throw new Error("JWT_SECRET is not set");
-        }
-
-        // the token carries the user id (sub) and role; proxy.ts checks it on every request
+        // the token carries the user id (sub) and role; proxy.ts checks it on every request.
+        // getJwtKey() throws when JWT_SECRET is missing or too short
         const accessToken = await new SignJWT({ role: user.role })
-            .setProtectedHeader({ alg: "HS256" })
+            .setProtectedHeader({ alg: JWT_ALGORITHM })
             .setSubject(user.id)
             .setIssuedAt()
             .setExpirationTime(TOKEN_LIFETIME)
-            .sign(new TextEncoder().encode(process.env.JWT_SECRET));
+            .sign(getJwtKey());
 
         return {
             access_token: accessToken,

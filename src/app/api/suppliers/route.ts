@@ -1,51 +1,38 @@
+import { errorResponse, parseJsonBody, parseSearchParams } from "@/lib/http";
 import { SupplierService } from "@/services/supplier-service";
 import { supplierQueryValidationSchema, supplierValidationSchema } from "@/types/supplier";
 import { NextRequest, NextResponse } from "next/server";
-import { formatZodError } from "@/lib/zod";
 
 
 
-//GET /api/suppliers?search=
+//GET /api/suppliers?search=&limit=&offset=
 export async function GET(request: NextRequest) {
-    //validation
-    const parsedQuery = supplierQueryValidationSchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
-    if (!parsedQuery.success) {
-        const detail = formatZodError(parsedQuery.error);
-        return NextResponse.json({ detail }, { status: 400 });
+    const query = parseSearchParams(request, supplierQueryValidationSchema);
+    if (query.response) {
+        return query.response;
     }
 
     try {
-        const suppliers = await SupplierService.getSuppliers(parsedQuery.data);
+        const suppliers = await SupplierService.getSuppliers(query.data);
 
         return NextResponse.json(suppliers, { status: 200 });
     } catch (err) {
-        console.error(err);
-        return NextResponse.json({ detail: "Internal server error" }, { status: 500 });
+        return errorResponse(err);
     }
 }
 
 //POST /api/suppliers
 export async function POST(request: NextRequest) {
-    let body: unknown;
-    try {
-        body = await request.json();
-    } catch {
-        return NextResponse.json({ detail: "Request body must be valid JSON" }, { status: 400 });
-    }
-
-    //validation
-    const parsedData = supplierValidationSchema.safeParse(body);
-    if (!parsedData.success) {
-        const detail = formatZodError(parsedData.error);
-        return NextResponse.json({ detail }, { status: 400 });
+    const body = await parseJsonBody(request, supplierValidationSchema);
+    if (body.response) {
+        return body.response;
     }
 
     try {
-        const supplier = await SupplierService.createSupplier(parsedData.data);
+        const supplier = await SupplierService.createSupplier(body.data);
 
         return NextResponse.json(supplier, { status: 201 });
     } catch (err) {
-        console.error(err);
-        return NextResponse.json({ detail: "Internal server error" }, { status: 500 });
+        return errorResponse(err);
     }
 }

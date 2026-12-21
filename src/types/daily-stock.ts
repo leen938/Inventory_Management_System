@@ -1,7 +1,6 @@
 import z from "zod";
-
-// largest value a DECIMAL(10,3) column can hold
-const MAX_QUANTITY = 9999999.999;
+import { MAX_QUANTITY, MAX_STOCK_CHECK_ITEMS } from "@/lib/limits";
+import { paginationSchema } from "@/lib/pagination";
 
 export const dailyStockValidationSchema = z.object({
     inventory_item_id: z.uuid(),
@@ -11,7 +10,7 @@ export const dailyStockValidationSchema = z.object({
 // POST /daily-stocks/check: a whole stock check in one request
 export const dailyStockBatchValidationSchema = z.object({
     date: z.iso.date().optional(),
-    items: z.array(dailyStockValidationSchema).min(1)
+    items: z.array(dailyStockValidationSchema).min(1).max(MAX_STOCK_CHECK_ITEMS)
         .refine((items) => new Set(items.map((i) => i.inventory_item_id)).size === items.length, "Each inventory_item_id may appear only once"),
 });
 
@@ -19,7 +18,7 @@ export const dailyStockBatchValidationSchema = z.object({
 export const dailyStockQueryValidationSchema = z.object({
     date: z.iso.date().optional(),
     category_id: z.uuid().optional(),
-});
+}).extend(paginationSchema.shape);
 
 export type DailyStock = z.infer<typeof dailyStockValidationSchema>;
 export type DailyStockBatch = z.infer<typeof dailyStockBatchValidationSchema>;

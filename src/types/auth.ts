@@ -1,9 +1,9 @@
 import z from "zod";
-import { SafeUser } from "@/types/user";
+import { emailSchema, SafeUser } from "@/types/user";
 
 export const loginValidationSchema = z.object({
-    email: z.email(),
-    password: z.string().min(8),
+    email: emailSchema,
+    password: z.string().min(8).max(250),
 });
 
 export type Login = z.infer<typeof loginValidationSchema>;

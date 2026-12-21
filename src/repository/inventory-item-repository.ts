@@ -5,12 +5,14 @@ import uniqueException from "@/exceptions/unique-exceptions";
 import prisma from "@/lib/db";
 import { fromDbDate } from "@/lib/date";
 import { InventoryItem as InventoryItemRow, Prisma } from "@/app/generated/prisma/client";
-import { InventoryItem, InventoryItemQuery, InventoryItemUpdate, SafeInventoryItem, SafePriceHistoryEntry } from "@/types/inventory-item";
+import { Pagination } from "@/lib/pagination";
+import { InventoryItem, InventoryItemQuery, InventoryItemUpdate, PriceHistoryQuery, SafeInventoryItem, SafePriceHistoryEntry } from "@/types/inventory-item";
 
 
 
 export class inventoryItemRepository {
-    static async getInventoryItems(query: InventoryItemQuery): Promise<SafeInventoryItem[]> {
+    // limit / offset undefined = every matching item (used by /low-stock, which is not paginated)
+    static async getInventoryItems(query: Omit<InventoryItemQuery, keyof Pagination> & Partial<Pagination>): Promise<SafeInventoryItem[]> {
         // status is not stored: low_stock = stock < min_stock (compares two columns of the same row)
         const status = query.status === "low_stock"
             ? { stock: { lt: prisma.inventoryItem.fields.minStock } }
@@ -24,7 +26,10 @@ export class inventoryItemRepository {
                 categoryId: query.category_id,
                 ...status,
             },
-            orderBy: { name: "asc" },
+            // id as a tie-breaker keeps the order stable from one page to the next
+            orderBy: [{ name: "asc" }, { id: "asc" }],
+            take: query.limit,
+            skip: query.offset,
         });
         return items.map(inventoryItemRepository.toSafeInventoryItem);
     }
@@ -95,11 +100,13 @@ export class inventoryItemRepository {
     }
 
     // newest purchase first
-    static async getPriceHistory(itemId: string): Promise<SafePriceHistoryEntry[]> {
+    static async getPriceHistory(itemId: string, query: PriceHistoryQuery): Promise<SafePriceHistoryEntry[]> {
         const lines = await prisma.purchaseItem.findMany({
             where: { inventoryItemId: itemId },
             include: { purchase: true },
-            orderBy: [{ purchase: { purchaseDate: "desc" } }, { purchase: { createdAt: "desc" } }],
+            orderBy: [{ purchase: { purchaseDate: "desc" } }, { purchase: { createdAt: "desc" } }, { purchaseId: "desc" }],
+            take: query.limit,
+            skip: query.offset,
         });
         return lines.map((line) => ({
             purchase_id: line.purchaseId,

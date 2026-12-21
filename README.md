@@ -20,6 +20,28 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Environment variables
+
+| Name | Required | What it is |
+| --- | --- | --- |
+| `DATABASE_URL` | yes | PostgreSQL connection string |
+| `JWT_SECRET` | yes | Signs login tokens. At least 32 characters; the API refuses to start a request without it |
+| `TRUST_PROXY` | no | `true` only behind your own reverse proxy (see below) |
+| `SEED_PASSWORD` | for `prisma db seed` | Password given to the seeded demo users (at least 8 characters) |
+
+After pulling new code, apply new database migrations with `npx prisma migrate deploy`.
+
+## Lists and pagination
+
+These list endpoints return one page at a time: `GET /api/inventory-items`, `/api/suppliers`,
+`/api/daily-stocks`, `/api/purchase-list-suggestions`, `/api/purchases`, `/api/receipts` and
+`/api/inventory-items/{item_id}/price-history`.
+
+- `limit` = how many rows (default **100**, at most 500); `offset` = how many to skip (default 0).
+- The response is still a plain JSON array. To read everything, ask again with
+  `offset` increased by `limit` until fewer than `limit` rows come back.
+- `GET /api/categories` and `GET /api/inventory-items/low-stock` are not paginated.
+
 ## Login tokens
 
 - `POST /api/auth/login` returns a signed JWT (`access_token`) that is valid for **2 hours**.

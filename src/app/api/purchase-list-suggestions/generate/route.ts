@@ -1,3 +1,4 @@
+import { errorResponse } from "@/lib/http";
 import { PurchaseListSuggestionService } from "@/services/purchase-list-suggestion-service";
 import { NextResponse } from "next/server";
 
@@ -11,7 +12,6 @@ export async function POST() {
 
         return NextResponse.json(suggestions, { status: 200 });
     } catch (err) {
-        console.error(err);
-        return NextResponse.json({ detail: "Internal server error" }, { status: 500 });
+        return errorResponse(err);
     }
 }

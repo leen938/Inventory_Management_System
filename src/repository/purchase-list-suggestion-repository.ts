@@ -14,7 +14,9 @@ export class purchaseListSuggestionRepository {
                 supplierId: query.supplier_id,
             },
             include: { inventoryItem: true },
-            orderBy: { createdAt: "desc" },
+            orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+            take: query.limit,
+            skip: query.offset,
         });
         return suggestions.map(purchaseListSuggestionRepository.toSafeSuggestion);
     }
@@ -98,35 +100,47 @@ export class purchaseListSuggestionRepository {
     static async generateSuggestions(): Promise<SafePurchaseListSuggestion[]> {
         return prisma.$transaction(async (tx) => {
             // lock the low items so a stock check running at the same time waits for us
-            const lowItems = await tx.$queryRaw<{ id: string }[]>`
-                SELECT id FROM inventory_items WHERE stock < min_stock ORDER BY id FOR UPDATE`;
+            const lowIds = (await tx.$queryRaw<{ id: string }[]>`
+                SELECT id FROM inventory_items WHERE stock < min_stock ORDER BY id FOR UPDATE`).map((row) => row.id);
+            if (lowIds.length === 0) {
+                return [];
+            }
+
+            // read the items and their pending suggestions once, not per item
+            const [items, pendingIds] = await Promise.all([
+                tx.inventoryItem.findMany({ where: { id: { in: lowIds } }, orderBy: { id: "asc" } }),
+                purchaseListSuggestionRepository.getPendingSuggestionIds(tx, lowIds),
+            ]);
 
             const saved: SafePurchaseListSuggestion[] = [];
-            for (const { id } of lowItems) {
-                const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id } });
-                saved.push(await purchaseListSuggestionRepository.savePendingSuggestion(tx, item, item.minStock.minus(item.stock)));
+            for (const item of items) {
+                saved.push(await purchaseListSuggestionRepository.savePendingSuggestion(tx, item, item.minStock.minus(item.stock), pendingIds.get(item.id) ?? null));
             }
             return saved;
         }, { timeout: 30000, maxWait: 10000 });
     }
 
-    // used inside a transaction by generateSuggestions and by daily stock checks:
-    // updates the item's pending suggestion, or creates one
-    static async savePendingSuggestion(tx: Prisma.TransactionClient, item: InventoryItem, quantity: Prisma.Decimal): Promise<SafePurchaseListSuggestion> {
-        const pending = await tx.purchaseListSuggestion.findFirst({
-            where: { inventoryItemId: item.id, status: PurchaseStatus.PENDING },
+    // item id -> id of its pending suggestion, for the given items (at most one each, see the migration)
+    static async getPendingSuggestionIds(tx: Prisma.TransactionClient, inventoryItemIds: string[]): Promise<Map<string, string>> {
+        const pending = await tx.purchaseListSuggestion.findMany({
+            where: { inventoryItemId: { in: inventoryItemIds }, status: PurchaseStatus.PENDING },
+            select: { id: true, inventoryItemId: true },
         });
-        const suggestion = pending
+        return new Map(pending.map((suggestion) => [suggestion.inventoryItemId, suggestion.id]));
+    }
+
+    // used inside a transaction by generateSuggestions and by daily stock checks:
+    // updates the item's pending suggestion (pendingId), or creates one when it has none
+    static async savePendingSuggestion(tx: Prisma.TransactionClient, item: InventoryItem, quantity: Prisma.Decimal, pendingId: string | null): Promise<SafePurchaseListSuggestion> {
+        const suggestion = pendingId
             ? await tx.purchaseListSuggestion.update({
-                where: { id: pending.id },
+                where: { id: pendingId },
                 data: { suggestedQuantity: quantity },
-                include: { inventoryItem: true },
             })
             : await tx.purchaseListSuggestion.create({
                 data: { inventoryItemId: item.id, suggestedQuantity: quantity },
-                include: { inventoryItem: true },
             });
-        return purchaseListSuggestionRepository.toSafeSuggestion(suggestion);
+        return purchaseListSuggestionRepository.toSafeSuggestion({ ...suggestion, inventoryItem: item });
     }
 
     // used inside a daily stock check's transaction when an item is no longer low:

@@ -1,7 +1,6 @@
 import z from "zod";
-
-// largest value a DECIMAL(10,3) column can hold
-const MAX_QUANTITY = 9999999.999;
+import { MAX_QUANTITY } from "@/lib/limits";
+import { paginationSchema } from "@/lib/pagination";
 
 export const purchaseListSuggestionValidationSchema = z.object({
     inventory_item_id: z.uuid(),
@@ -20,7 +19,7 @@ export const purchaseListSuggestionUpdateValidationSchema = z.object({
 export const purchaseListSuggestionQueryValidationSchema = z.object({
     status: z.enum(["pending", "purchased"]).optional(),
     supplier_id: z.uuid().optional(),
-});
+}).extend(paginationSchema.shape);
 
 export type PurchaseListSuggestion = z.infer<typeof purchaseListSuggestionValidationSchema>;
 export type PurchaseListSuggestionUpdate = z.infer<typeof purchaseListSuggestionUpdateValidationSchema>;

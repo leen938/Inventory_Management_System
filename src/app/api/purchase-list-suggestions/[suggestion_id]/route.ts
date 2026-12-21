@@ -1,58 +1,44 @@
-import notFoundException from "@/exceptions/not-found-exceptions";
-import uniqueException from "@/exceptions/unique-exceptions";
+import { errorJson, errorResponse, isUuid, parseJsonBody, requireManager } from "@/lib/http";
 import { PurchaseListSuggestionService } from "@/services/purchase-list-suggestion-service";
 import { purchaseListSuggestionUpdateValidationSchema } from "@/types/purchase-list-suggestion";
 import { NextRequest, NextResponse } from "next/server";
-import z from "zod";
-import { formatZodError } from "@/lib/zod";
+
+// an id that is not a uuid cannot exist, so 404
+const NOT_FOUND = "Purchase list suggestion not found";
 
 
 
 //PATCH /api/purchase-list-suggestions/{suggestion_id} => quantity, supplier or status
 export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/purchase-list-suggestions/[suggestion_id]">) {
     const { suggestion_id } = await ctx.params;
-
-    //validation: an id that is not a uuid cannot exist, so 404
-    if (!z.uuid().safeParse(suggestion_id).success) {
-        return NextResponse.json({ detail: "Purchase list suggestion not found" }, { status: 404 });
+    if (!isUuid(suggestion_id)) {
+        return errorJson(NOT_FOUND, 404);
     }
 
-    let body: unknown;
-    try {
-        body = await request.json();
-    } catch {
-        return NextResponse.json({ detail: "Request body must be valid JSON" }, { status: 400 });
-    }
-
-    const parsedData = purchaseListSuggestionUpdateValidationSchema.safeParse(body);
-    if (!parsedData.success) {
-        const detail = formatZodError(parsedData.error);
-        return NextResponse.json({ detail }, { status: 400 });
+    const body = await parseJsonBody(request, purchaseListSuggestionUpdateValidationSchema);
+    if (body.response) {
+        return body.response;
     }
 
     try {
-        const suggestion = await PurchaseListSuggestionService.updateSuggestion(suggestion_id, parsedData.data);
+        const suggestion = await PurchaseListSuggestionService.updateSuggestion(suggestion_id, body.data);
 
         return NextResponse.json(suggestion, { status: 200 });
     } catch (err) {
-        console.error(err);
-        if (err instanceof notFoundException) {
-            return NextResponse.json({ detail: err.message }, { status: 404 });
-        }
-        if (err instanceof uniqueException) {
-            return NextResponse.json({ detail: err.message }, { status: 409 });
-        }
-        return NextResponse.json({ detail: "Internal server error" }, { status: 500 });
+        return errorResponse(err);
     }
 }
 
-//DELETE /api/purchase-list-suggestions/{suggestion_id} => manager only (proxy.ts)
+//DELETE /api/purchase-list-suggestions/{suggestion_id} => manager only
 export async function DELETE(request: NextRequest, ctx: RouteContext<"/api/purchase-list-suggestions/[suggestion_id]">) {
-    const { suggestion_id } = await ctx.params;
+    const forbidden = requireManager(request);
+    if (forbidden) {
+        return forbidden;
+    }
 
-    //validation
-    if (!z.uuid().safeParse(suggestion_id).success) {
-        return NextResponse.json({ detail: "Purchase list suggestion not found" }, { status: 404 });
+    const { suggestion_id } = await ctx.params;
+    if (!isUuid(suggestion_id)) {
+        return errorJson(NOT_FOUND, 404);
     }
 
     try {
@@ -60,10 +46,6 @@ export async function DELETE(request: NextRequest, ctx: RouteContext<"/api/purch
 
         return new NextResponse(null, { status: 204 });
     } catch (err) {
-        console.error(err);
-        if (err instanceof notFoundException) {
-            return NextResponse.json({ detail: err.message }, { status: 404 });
-        }
-        return NextResponse.json({ detail: "Internal server error" }, { status: 500 });
+        return errorResponse(err);
     }
 }

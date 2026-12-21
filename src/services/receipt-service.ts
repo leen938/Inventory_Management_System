@@ -15,7 +15,7 @@ export class ReceiptService {
     }
 
     static async getReceiptForPurchase(purchaseId: string): Promise<SafeReceipt> {
-        if (!(await purchaseRepository.getPurchaseById(purchaseId))) {
+        if (!(await purchaseRepository.purchaseExists(purchaseId))) {
             throw new notFoundException("Purchase not found");
         }
         const receipt = await receiptRepository.getReceiptByPurchaseId(purchaseId);
@@ -37,7 +37,7 @@ export class ReceiptService {
 
     // processing_status starts as "pending": OCR is not built yet
     static async uploadReceipt(purchaseId: string, file: File): Promise<SafeReceipt> {
-        if (!(await purchaseRepository.getPurchaseById(purchaseId))) {
+        if (!(await purchaseRepository.purchaseExists(purchaseId))) {
             throw new notFoundException("Purchase not found");
         }
         if (await receiptRepository.getReceiptByPurchaseId(purchaseId)) {

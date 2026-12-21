@@ -6,27 +6,20 @@ import { ExpenseReportQuery, SafeExpenseReport } from "@/types/report";
 
 export class ReportService {
     // Spending between two dates, in total and per category (the item's own category).
-    // Both total_expenses and every category total are sums of the same line totals
-    // (quantity * price, rounded to 2 decimals), so the categories always add up to
-    // total_expenses exactly, to the cent.
+    // Both total_expenses and every category total are sums of the same rounded line totals
+    // (see report-repository.ts), so the categories always add up to total_expenses exactly, to the cent.
     static async getExpenseReport(query: ExpenseReportQuery): Promise<SafeExpenseReport> {
-        const purchases = await reportRepository.getPurchasesBetween(query.start_date, query.end_date);
+        const [categories, totalPurchases] = await Promise.all([
+            reportRepository.getCategoryTotalsBetween(query.start_date, query.end_date),
+            reportRepository.countPurchasesBetween(query.start_date, query.end_date),
+        ]);
 
-        let totalExpenses = new Prisma.Decimal(0);
-        const byCategory = new Map<string, { name: string; total: Prisma.Decimal }>();
-        for (const purchase of purchases) {
-            for (const line of purchase.lines) {
-                const lineTotal = line.quantity.mul(line.price).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-                totalExpenses = totalExpenses.plus(lineTotal);
-                const current = byCategory.get(line.categoryId) ?? { name: line.categoryName, total: new Prisma.Decimal(0) };
-                byCategory.set(line.categoryId, { name: current.name, total: current.total.plus(lineTotal) });
-            }
-        }
+        const totalExpenses = categories.reduce((sum, category) => sum.plus(category.total), new Prisma.Decimal(0));
 
-        const expensesByCategory = [...byCategory.entries()]
-            .map(([categoryId, category]) => ({
-                category_id: categoryId,
-                category_name: category.name,
+        const expensesByCategory = categories
+            .map((category) => ({
+                category_id: category.categoryId,
+                category_name: category.categoryName,
                 total: category.total.toFixed(2),
                 percentage: totalExpenses.isZero()
                     ? 0
@@ -38,7 +31,7 @@ export class ReportService {
             start_date: query.start_date,
             end_date: query.end_date,
             total_expenses: totalExpenses.toFixed(2),
-            total_purchases: purchases.length,
+            total_purchases: totalPurchases,
             expenses_by_category: expensesByCategory,
         };
     }

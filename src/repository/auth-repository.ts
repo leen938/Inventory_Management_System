@@ -1,5 +1,8 @@
 import prisma from "@/lib/db";
 
+// rows older than this are never read again by the rate limit, so they are deleted
+const KEEP_ATTEMPTS_MS = 24 * 60 * 60 * 1000;
+
 
 
 // failed logins (table login_attempts), counted per email + IP address and per email alone
@@ -17,10 +20,13 @@ export class authRepository {
         };
     }
 
+    // also removes old rows, so the table cannot grow without limit
+    // (uses the attempted_at index; cheap even when nothing is old)
     static async addFailedAttempt(email: string, ip: string): Promise<void> {
-        await prisma.loginAttempt.create({
-            data: { email, ip },
-        });
+        await prisma.$transaction([
+            prisma.loginAttempt.deleteMany({ where: { attemptedAt: { lt: new Date(Date.now() - KEEP_ATTEMPTS_MS) } } }),
+            prisma.loginAttempt.create({ data: { email, ip } }),
+        ]);
     }
 
     // after a successful login the counter for this email + IP starts again from zero

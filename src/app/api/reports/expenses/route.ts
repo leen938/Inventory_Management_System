@@ -1,25 +1,28 @@
+import { errorResponse, parseSearchParams, requireManager } from "@/lib/http";
 import { ReportService } from "@/services/report-service";
 import { expenseReportQueryValidationSchema } from "@/types/report";
 import { NextRequest, NextResponse } from "next/server";
-import { formatZodError } from "@/lib/zod";
 
 
 
-//GET /api/reports/expenses?start_date=&end_date= => manager only (proxy.ts)
+//GET /api/reports/expenses?start_date=&end_date= => manager only (proxy.ts, checked again here)
 export async function GET(request: NextRequest) {
-    //validation (400 "Invalid date range" when a date is missing/invalid or start_date > end_date)
-    const parsedQuery = expenseReportQueryValidationSchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
-    if (!parsedQuery.success) {
-        const detail = formatZodError(parsedQuery.error);
-        return NextResponse.json({ detail: `Invalid date range: ${detail}` }, { status: 400 });
+    const forbidden = requireManager(request);
+    if (forbidden) {
+        return forbidden;
+    }
+
+    // 400 "Invalid date range" when a date is missing/invalid or start_date > end_date
+    const query = parseSearchParams(request, expenseReportQueryValidationSchema, "Invalid date range: ");
+    if (query.response) {
+        return query.response;
     }
 
     try {
-        const report = await ReportService.getExpenseReport(parsedQuery.data);
+        const report = await ReportService.getExpenseReport(query.data);
 
         return NextResponse.json(report, { status: 200 });
     } catch (err) {
-        console.error(err);
-        return NextResponse.json({ detail: "Internal server error" }, { status: 500 });
+        return errorResponse(err);
     }
 }

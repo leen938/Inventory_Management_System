@@ -1,7 +1,5 @@
 import z from "zod";
-
-// spec Money: a decimal string, never a float. DECIMAL(10,2) holds at most 8 digits before the point
-const money = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/, "must be a money amount as a string, like \"4.10\"");
+import { money } from "@/lib/limits";
 
 export const supplierItemValidationSchema = z.object({
     inventory_item_id: z.uuid(),
