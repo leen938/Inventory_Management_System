@@ -17,7 +17,7 @@ const BLOCK_MS = 5 * 60 * 1000;
 
 // Tokens are not stored on the server, so logout cannot cancel one: it keeps working
 // until it expires. A short lifetime keeps that window small (see README "Login tokens").
-const TOKEN_LIFETIME = "1h";
+const TOKEN_LIFETIME = "2h";
 
 // compared against when the email does not exist, so unknown emails take
 // as long as wrong passwords and the answer never reveals whether an email exists

@@ -22,12 +22,12 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Login tokens
 
-- `POST /api/auth/login` returns a signed JWT (`access_token`) that is valid for **1 hour**.
+- `POST /api/auth/login` returns a signed JWT (`access_token`) that is valid for **2 hours**.
   After that the user must log in again.
 - Tokens are not stored on the server. `POST /api/auth/logout` answers `204`, but it
   **cannot cancel the token**: the frontend must delete its copy, and any other copy of
   that token (for example one that was stolen) keeps working until it expires.
-  The short 1 hour lifetime keeps that window small.
+  The short 2 hour lifetime keeps that window small.
 - To cancel every token at once (for example after a leak), change `JWT_SECRET` and
   restart the app. Everyone then has to log in again.
 
