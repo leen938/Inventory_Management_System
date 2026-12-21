@@ -1,6 +1,7 @@
 import { ReceiptService } from "@/services/receipt-service";
 import { receiptQueryValidationSchema } from "@/types/receipt";
 import { NextRequest, NextResponse } from "next/server";
+import { formatZodError } from "@/lib/zod";
 
 
 
@@ -9,9 +10,7 @@ export async function GET(request: NextRequest) {
     //validation
     const parsedQuery = receiptQueryValidationSchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
     if (!parsedQuery.success) {
-        const detail = parsedQuery.error.issues
-            .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-            .join("; ");
+        const detail = formatZodError(parsedQuery.error);
         return NextResponse.json({ detail }, { status: 400 });
     }
 

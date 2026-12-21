@@ -37,10 +37,11 @@ export class receiptRepository {
     }
 
     // writes the file to disk and returns its path, for example "uploads/receipts/<purchase id>-<uuid>.pdf"
-    static async saveReceiptFile(purchaseId: string, file: File): Promise<string> {
+    // contentType is the type found from the file's bytes (see lib/file-type.ts)
+    static async saveReceiptFile(purchaseId: string, content: Buffer, contentType: string): Promise<string> {
         await mkdir(path.join(process.cwd(), RECEIPTS_FOLDER), { recursive: true });
-        const relativePath = path.join(RECEIPTS_FOLDER, `${purchaseId}-${randomUUID()}${EXTENSIONS[file.type] ?? ""}`);
-        await writeFile(path.join(process.cwd(), relativePath), Buffer.from(await file.arrayBuffer()));
+        const relativePath = path.join(RECEIPTS_FOLDER, `${purchaseId}-${randomUUID()}${EXTENSIONS[contentType] ?? ""}`);
+        await writeFile(path.join(process.cwd(), relativePath), content);
         return relativePath.split(path.sep).join("/");
     }
 

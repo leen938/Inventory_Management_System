@@ -2,6 +2,7 @@ import uniqueException from "@/exceptions/unique-exceptions";
 import { UserService } from "@/services/user-service";
 import { userValidationSchema } from "@/types/user";
 import { NextRequest, NextResponse } from "next/server";
+import { formatZodError } from "@/lib/zod";
 
 
 //POST /api/users router(controller) ==> handles request and response validatio/formting/handling errors and responses
@@ -23,9 +24,7 @@ export async function POST(request: NextRequest) {
  //validation
  const parsedData = userValidationSchema.safeParse(body)
  if (!parsedData.success) {
-  const detail = parsedData.error.issues
-    .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-    .join("; ");
+  const detail = formatZodError(parsedData.error);
   return NextResponse.json({ detail }, { status: 400 })
  }
 

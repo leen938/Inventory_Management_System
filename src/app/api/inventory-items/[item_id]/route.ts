@@ -6,6 +6,7 @@ import { InventoryItemService } from "@/services/inventory-item-service";
 import { inventoryItemUpdateValidationSchema } from "@/types/inventory-item";
 import { NextRequest, NextResponse } from "next/server";
 import z from "zod";
+import { formatZodError } from "@/lib/zod";
 
 
 
@@ -49,9 +50,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/invent
 
     const parsedData = inventoryItemUpdateValidationSchema.safeParse(body);
     if (!parsedData.success) {
-        const detail = parsedData.error.issues
-            .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-            .join("; ");
+        const detail = formatZodError(parsedData.error);
         return NextResponse.json({ detail }, { status: 400 });
     }
 

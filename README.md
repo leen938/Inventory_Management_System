@@ -20,6 +20,30 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Login tokens
+
+- `POST /api/auth/login` returns a signed JWT (`access_token`) that is valid for **1 hour**.
+  After that the user must log in again.
+- Tokens are not stored on the server. `POST /api/auth/logout` answers `204`, but it
+  **cannot cancel the token**: the frontend must delete its copy, and any other copy of
+  that token (for example one that was stolen) keeps working until it expires.
+  The short 1 hour lifetime keeps that window small.
+- To cancel every token at once (for example after a leak), change `JWT_SECRET` and
+  restart the app. Everyone then has to log in again.
+
+## Login rate limit and `TRUST_PROXY`
+
+Failed logins are limited in two ways (within 15 minutes, blocked for 5 minutes):
+
+- 5 failures for the same email from the same IP address, and
+- 20 failures for the same email from any IP addresses.
+
+The IP address is read from the `x-forwarded-for` header **only when `TRUST_PROXY=true`**.
+Set it only when the app runs behind your own reverse proxy or host (nginx, Vercel, ...)
+that writes that header; the last address in the header (the one your proxy added) is used.
+Without it every caller counts as the same address, because anyone can send a fake
+`x-forwarded-for` header.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

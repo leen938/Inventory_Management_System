@@ -11,7 +11,8 @@ export const purchaseListSuggestionValidationSchema = z.object({
 
 export const purchaseListSuggestionUpdateValidationSchema = z.object({
     supplier_id: z.uuid().nullable().optional(),
-    suggested_quantity: z.number().min(0).max(MAX_QUANTITY).optional(),
+    // same rule as when creating: a suggestion to buy 0 makes no sense
+    suggested_quantity: z.number().positive().max(MAX_QUANTITY).optional(),
     status: z.enum(["pending", "purchased"]).optional(),
 });
 

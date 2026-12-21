@@ -22,6 +22,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/purchase
             headers: {
                 "Content-Type": file.contentType,
                 "Content-Disposition": `inline; filename="${file.fileName}"`,
+                // the browser must use Content-Type as sent and never guess another type from the bytes
+                "X-Content-Type-Options": "nosniff",
             },
         });
     } catch (err) {

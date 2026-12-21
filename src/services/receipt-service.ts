@@ -1,5 +1,7 @@
 import notFoundException from "@/exceptions/not-found-exceptions";
+import invalidFileException from "@/exceptions/invalid-file-exceptions";
 import uniqueException from "@/exceptions/unique-exceptions";
+import { detectReceiptFileType } from "@/lib/file-type";
 import { purchaseRepository } from "@/repository/purchase-repository";
 import { receiptRepository } from "@/repository/receipt-repository";
 import { ReceiptQuery, SafeReceipt } from "@/types/receipt";
@@ -42,7 +44,17 @@ export class ReceiptService {
             throw new uniqueException("A receipt already exists for this purchase");
         }
 
-        const filePath = await receiptRepository.saveReceiptFile(purchaseId, file);
+        // the content must really be the type the client says it is (checked from the file's first bytes)
+        const content = Buffer.from(await file.arrayBuffer());
+        const realType = detectReceiptFileType(content);
+        if (!realType) {
+            throw new invalidFileException("Invalid receipt file: the content is not a JPEG, PNG or PDF file");
+        }
+        if (realType !== file.type) {
+            throw new invalidFileException(`Invalid receipt file: the content is ${realType}, but the file was sent as ${file.type}`);
+        }
+
+        const filePath = await receiptRepository.saveReceiptFile(purchaseId, content, realType);
         try {
             const receipt = await receiptRepository.createReceipt(purchaseId, filePath);
             return receipt;

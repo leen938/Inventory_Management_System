@@ -19,7 +19,7 @@ export class DashboardService {
             dashboardRepository.getSpending(addDays(todayDate, -6), todayDate),
             dashboardRepository.getSpending(`${todayDate.slice(0, 8)}01`, todayDate),
             dashboardRepository.getRecentPurchases(RECENT_PURCHASES),
-            dashboardRepository.getPurchaseLinesNewestFirst(),
+            dashboardRepository.getLatestTwoPurchaseLinesPerItem(),
         ]);
 
         return {

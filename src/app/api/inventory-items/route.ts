@@ -3,6 +3,7 @@ import uniqueException from "@/exceptions/unique-exceptions";
 import { InventoryItemService } from "@/services/inventory-item-service";
 import { inventoryItemQueryValidationSchema, inventoryItemValidationSchema } from "@/types/inventory-item";
 import { NextRequest, NextResponse } from "next/server";
+import { formatZodError } from "@/lib/zod";
 
 
 
@@ -11,9 +12,7 @@ export async function GET(request: NextRequest) {
     //validation
     const parsedQuery = inventoryItemQueryValidationSchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
     if (!parsedQuery.success) {
-        const detail = parsedQuery.error.issues
-            .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-            .join("; ");
+        const detail = formatZodError(parsedQuery.error);
         return NextResponse.json({ detail }, { status: 400 });
     }
 
@@ -39,9 +38,7 @@ export async function POST(request: NextRequest) {
     //validation
     const parsedData = inventoryItemValidationSchema.safeParse(body);
     if (!parsedData.success) {
-        const detail = parsedData.error.issues
-            .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-            .join("; ");
+        const detail = formatZodError(parsedData.error);
         return NextResponse.json({ detail }, { status: 400 });
     }
 

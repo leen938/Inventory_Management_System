@@ -25,7 +25,8 @@ export class DailyStockService {
             throw new invalidDateException("date cannot be in the future");
         }
 
-        // only a check for today updates inventory_items.stock (an old count never overwrites a newer one)
+        // only a check for today updates inventory_items.stock and the purchase suggestions
+        // (an old count never overwrites newer information)
         const result = await dailyStockRepository.saveStockCheck(date, date === todayDate, data.items);
 
         const lowStockItems = result.records.map((r) => r.record).filter((r) => r.status === "low_stock");

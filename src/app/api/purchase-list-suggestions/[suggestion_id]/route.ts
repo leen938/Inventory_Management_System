@@ -4,6 +4,7 @@ import { PurchaseListSuggestionService } from "@/services/purchase-list-suggesti
 import { purchaseListSuggestionUpdateValidationSchema } from "@/types/purchase-list-suggestion";
 import { NextRequest, NextResponse } from "next/server";
 import z from "zod";
+import { formatZodError } from "@/lib/zod";
 
 
 
@@ -25,9 +26,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/purcha
 
     const parsedData = purchaseListSuggestionUpdateValidationSchema.safeParse(body);
     if (!parsedData.success) {
-        const detail = parsedData.error.issues
-            .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-            .join("; ");
+        const detail = formatZodError(parsedData.error);
         return NextResponse.json({ detail }, { status: 400 });
     }
 

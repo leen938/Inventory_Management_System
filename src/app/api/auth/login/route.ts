@@ -1,8 +1,10 @@
 import invalidCredentialsException from "@/exceptions/invalid-credentials-exceptions";
 import tooManyAttemptsException from "@/exceptions/too-many-attempts-exceptions";
+import { getClientIp } from "@/lib/client-ip";
 import { AuthService } from "@/services/auth-service";
 import { loginValidationSchema } from "@/types/auth";
 import { NextRequest, NextResponse } from "next/server";
+import { formatZodError } from "@/lib/zod";
 
 
 
@@ -18,16 +20,12 @@ export async function POST(request: NextRequest) {
     //validation
     const parsedData = loginValidationSchema.safeParse(body);
     if (!parsedData.success) {
-        const detail = parsedData.error.issues
-            .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-            .join("; ");
+        const detail = formatZodError(parsedData.error);
         return NextResponse.json({ detail }, { status: 400 });
     }
 
-    // the client's IP address (first entry when the request went through proxies)
-    const ip = request.headers.get("x-forwarded-for")?.split(",")[0].trim()
-        || request.headers.get("x-real-ip")
-        || "unknown";
+    // only trusts x-forwarded-for when our own proxy sets it (see lib/client-ip.ts)
+    const ip = getClientIp(request);
 
     try {
         const login = await AuthService.login(parsedData.data, ip);

@@ -3,6 +3,7 @@ import notFoundException from "@/exceptions/not-found-exceptions";
 import { DailyStockService } from "@/services/daily-stock-service";
 import { dailyStockBatchValidationSchema } from "@/types/daily-stock";
 import { NextRequest, NextResponse } from "next/server";
+import { formatZodError } from "@/lib/zod";
 
 
 
@@ -18,9 +19,7 @@ export async function POST(request: NextRequest) {
     //validation
     const parsedData = dailyStockBatchValidationSchema.safeParse(body);
     if (!parsedData.success) {
-        const detail = parsedData.error.issues
-            .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-            .join("; ");
+        const detail = formatZodError(parsedData.error);
         return NextResponse.json({ detail }, { status: 400 });
     }
 

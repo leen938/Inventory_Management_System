@@ -4,6 +4,7 @@ import { SupplierItemService } from "@/services/supplier-item-service";
 import { supplierItemValidationSchema } from "@/types/supplier-item";
 import { NextRequest, NextResponse } from "next/server";
 import z from "zod";
+import { formatZodError } from "@/lib/zod";
 
 
 
@@ -47,9 +48,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/supplie
 
     const parsedData = supplierItemValidationSchema.safeParse(body);
     if (!parsedData.success) {
-        const detail = parsedData.error.issues
-            .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-            .join("; ");
+        const detail = formatZodError(parsedData.error);
         return NextResponse.json({ detail }, { status: 400 });
     }
 

@@ -129,6 +129,15 @@ export class purchaseListSuggestionRepository {
         return purchaseListSuggestionRepository.toSafeSuggestion(suggestion);
     }
 
+    // used inside a daily stock check's transaction when an item is no longer low:
+    // deletes its pending suggestion. true when there was one
+    static async removePendingSuggestion(tx: Prisma.TransactionClient, inventoryItemId: string): Promise<boolean> {
+        const result = await tx.purchaseListSuggestion.deleteMany({
+            where: { inventoryItemId, status: PurchaseStatus.PENDING },
+        });
+        return result.count > 0;
+    }
+
     // database row (with its item) -> the spec's PurchaseListSuggestionItem
     static toSafeSuggestion(suggestion: SuggestionRow & { inventoryItem: InventoryItem }): SafePurchaseListSuggestion {
         return {

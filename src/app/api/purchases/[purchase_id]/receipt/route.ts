@@ -1,9 +1,11 @@
+import invalidFileException from "@/exceptions/invalid-file-exceptions";
 import notFoundException from "@/exceptions/not-found-exceptions";
 import uniqueException from "@/exceptions/unique-exceptions";
 import { ReceiptService } from "@/services/receipt-service";
 import { receiptFileValidationSchema } from "@/types/receipt";
 import { NextRequest, NextResponse } from "next/server";
 import z from "zod";
+import { formatZodError } from "@/lib/zod";
 
 
 
@@ -47,7 +49,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/purchas
 
     const parsedFile = receiptFileValidationSchema.safeParse(form.get("file"));
     if (!parsedFile.success) {
-        const detail = parsedFile.error.issues.map((i) => i.message).join("; ");
+        const detail = formatZodError(parsedFile.error);
         return NextResponse.json({ detail: `Invalid receipt file: ${detail}` }, { status: 400 });
     }
 
@@ -62,6 +64,9 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/purchas
         }
         if (err instanceof uniqueException) {
             return NextResponse.json({ detail: err.message }, { status: 409 });
+        }
+        if (err instanceof invalidFileException) {
+            return NextResponse.json({ detail: err.message }, { status: 400 });
         }
         return NextResponse.json({ detail: "Internal server error" }, { status: 500 });
     }

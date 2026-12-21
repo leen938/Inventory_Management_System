@@ -39,16 +39,34 @@ export class dashboardRepository {
         }));
     }
 
-    // every purchase line, newest purchase first (used to find price changes)
-    static async getPurchaseLinesNewestFirst(): Promise<{ inventoryItemId: string; itemName: string; price: Prisma.Decimal }[]> {
-        const lines = await prisma.purchaseItem.findMany({
-            include: { inventoryItem: true },
-            orderBy: [{ purchase: { purchaseDate: "desc" } }, { purchase: { createdAt: "desc" } }],
-        });
+    // The latest 2 purchase lines of every item (all a price change needs), newest purchase first.
+    // ROW_NUMBER() numbers each item's lines from newest to oldest inside the database,
+    // so only rows 1 and 2 per item are sent back instead of the whole purchase history.
+    static async getLatestTwoPurchaseLinesPerItem(): Promise<{ inventoryItemId: string; itemName: string; price: Prisma.Decimal }[]> {
+        const lines = await prisma.$queryRaw<{ inventory_item_id: string; item_name: string; price: string }[]>`
+            SELECT ranked.inventory_item_id, ranked.item_name, ranked.price
+            FROM (
+                SELECT pi.inventory_item_id,
+                       ii.name AS item_name,
+                       pi.price::text AS price,
+                       p.purchase_date,
+                       p.created_at,
+                       p.id AS purchase_id,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY pi.inventory_item_id
+                           ORDER BY p.purchase_date DESC, p.created_at DESC, p.id DESC
+                       ) AS row_number
+                FROM purchase_items pi
+                JOIN purchases p ON p.id = pi.purchase_id
+                JOIN inventory_items ii ON ii.id = pi.inventory_item_id
+            ) ranked
+            WHERE ranked.row_number <= 2
+            ORDER BY ranked.purchase_date DESC, ranked.created_at DESC, ranked.purchase_id DESC, ranked.row_number`;
         return lines.map((line) => ({
-            inventoryItemId: line.inventoryItemId,
-            itemName: line.inventoryItem.name,
-            price: line.price,
+            inventoryItemId: line.inventory_item_id,
+            itemName: line.item_name,
+            // read as text and turned into a Decimal, so money never passes through a float
+            price: new Prisma.Decimal(line.price),
         }));
     }
 }

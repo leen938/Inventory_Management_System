@@ -2,6 +2,7 @@ import invalidParentException from "@/exceptions/invalid-parent-exceptions";
 import { CategoryService } from "@/services/category-service";
 import { categoryValidationSchema } from "@/types/category";
 import { NextRequest, NextResponse } from "next/server";
+import { formatZodError } from "@/lib/zod";
 
 
 
@@ -36,9 +37,7 @@ export async function POST(request: NextRequest) {
     //validation
     const parsedData = categoryValidationSchema.safeParse(body);
     if (!parsedData.success) {
-        const detail = parsedData.error.issues
-            .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-            .join("; ");
+        const detail = formatZodError(parsedData.error);
         return NextResponse.json({ detail }, { status: 400 });
     }
 

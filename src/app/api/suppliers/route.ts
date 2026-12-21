@@ -1,6 +1,7 @@
 import { SupplierService } from "@/services/supplier-service";
 import { supplierQueryValidationSchema, supplierValidationSchema } from "@/types/supplier";
 import { NextRequest, NextResponse } from "next/server";
+import { formatZodError } from "@/lib/zod";
 
 
 
@@ -9,9 +10,7 @@ export async function GET(request: NextRequest) {
     //validation
     const parsedQuery = supplierQueryValidationSchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
     if (!parsedQuery.success) {
-        const detail = parsedQuery.error.issues
-            .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-            .join("; ");
+        const detail = formatZodError(parsedQuery.error);
         return NextResponse.json({ detail }, { status: 400 });
     }
 
@@ -37,9 +36,7 @@ export async function POST(request: NextRequest) {
     //validation
     const parsedData = supplierValidationSchema.safeParse(body);
     if (!parsedData.success) {
-        const detail = parsedData.error.issues
-            .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-            .join("; ");
+        const detail = formatZodError(parsedData.error);
         return NextResponse.json({ detail }, { status: 400 });
     }
 

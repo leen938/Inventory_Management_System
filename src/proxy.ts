@@ -10,9 +10,15 @@ import { NextRequest, NextResponse } from "next/server";
 export async function proxy(request: NextRequest) {
     const path = request.nextUrl.pathname;
 
+    // x-user-id and x-user-role must only ever come from this file: drop whatever the client sent,
+    // on every route (also the login route), before anything else happens
+    const headers = new Headers(request.headers);
+    headers.delete("x-user-id");
+    headers.delete("x-user-role");
+
     // the only route that works without a token
     if (path === "/api/auth/login") {
-        return NextResponse.next();
+        return NextResponse.next({ request: { headers } });
     }
 
     // without a secret every token would be signed with the text "undefined"
@@ -45,8 +51,7 @@ export async function proxy(request: NextRequest) {
         return NextResponse.json({ detail: "Only managers can perform this action" }, { status: 403 });
     }
 
-    // set (and overwrite anything the client sent) so routes can trust these headers
-    const headers = new Headers(request.headers);
+    // set from the verified token, so routes can trust these headers
     headers.set("x-user-id", userId);
     headers.set("x-user-role", role);
     return NextResponse.next({ request: { headers } });
