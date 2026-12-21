@@ -27,8 +27,14 @@ export class ReceiptService {
 
     // the stored file itself, for GET /purchases/{purchase_id}/receipt/file
     static async getReceiptFile(purchaseId: string): Promise<{ content: Buffer; contentType: string; fileName: string }> {
-        const receipt = await ReceiptService.getReceiptForPurchase(purchaseId);
-        const file = await receiptRepository.readReceiptFile(receipt.file);
+        if (!(await purchaseRepository.purchaseExists(purchaseId))) {
+            throw new notFoundException("Purchase not found");
+        }
+        const storedPath = await receiptRepository.getStoredFilePath(purchaseId);
+        if (!storedPath) {
+            throw new notFoundException("This purchase has no receipt");
+        }
+        const file = await receiptRepository.readReceiptFile(storedPath);
         if (!file) {
             throw new notFoundException("The receipt file is missing");
         }

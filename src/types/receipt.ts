@@ -21,7 +21,7 @@ export type ReceiptQuery = z.infer<typeof receiptQueryValidationSchema>;
 export type SafeReceipt = {
     id: string;
     purchase_id: string;
-    file: string;
+    file: string; // download address: /api/purchases/{purchase_id}/receipt/file
     extracted_text: string | null;
     processing_status: "pending" | "processed" | "failed";
     uploaded_at: Date | null;

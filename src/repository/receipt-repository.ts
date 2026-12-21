@@ -42,6 +42,15 @@ export class receiptRepository {
         return receipt ? receiptRepository.toSafeReceipt(receipt) : null;
     }
 
+    // where the purchase's receipt file is stored on disk (never sent to clients), or null without a receipt
+    static async getStoredFilePath(purchaseId: string): Promise<string | null> {
+        const receipt = await prisma.receipt.findUnique({
+            where: { purchaseId },
+            select: { file: true },
+        });
+        return receipt?.file ?? null;
+    }
+
     // writes the file to disk and returns its stored path, for example "uploads/receipts/<purchase id>-<uuid>.pdf"
     // contentType is the type found from the file's bytes (see lib/file-type.ts)
     static async saveReceiptFile(purchaseId: string, content: Buffer, contentType: string): Promise<string> {
@@ -109,12 +118,18 @@ export class receiptRepository {
         }
     }
 
+    // GET route that returns the receipt file itself
+    static downloadPath(purchaseId: string): string {
+        return `/api/purchases/${purchaseId}/receipt/file`;
+    }
+
     // database row -> the spec's Receipt
     static toSafeReceipt(receipt: ReceiptRow): SafeReceipt {
         return {
             id: receipt.id,
             purchase_id: receipt.purchaseId,
-            file: receipt.file,
+            // the address to download the file from, not the server's own storage path
+            file: receiptRepository.downloadPath(receipt.purchaseId),
             extracted_text: receipt.extractedText,
             processing_status: receipt.processingStatus === ReceiptStatus.PROCESSED
                 ? "processed"

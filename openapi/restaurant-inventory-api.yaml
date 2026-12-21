@@ -1,0 +1,2446 @@
+openapi: 3.0.3
+info:
+  title: Restaurant Inventory Management System API
+  description: |
+    API for managing restaurant inventory, daily stock checks, purchase list suggestions, purchases, suppliers, receipts, dashboard information, and expense reports.
+
+    ## Money
+    All money values (prices, totals, spending) are sent as decimal strings with
+    two decimal places, for example "4.10". They are never sent as floating-point
+    numbers, because numbers like 0.1 cannot be stored exactly as a double and
+    totals slowly drift. In the database these columns are DECIMAL(10,2).
+    Quantities (stock, min_stock, quantity) and percentages stay as numbers.
+    Money sent in a request (prices) may have at most 8 digits before the point
+    (see MoneyInput), the most a DECIMAL(10,2) column can hold.
+
+    ## IDs
+    Every id is a UUID string, for example "3f6c1a2e-8b4d-4e7a-9c15-000000000101".
+    A path id that is not a UUID cannot exist, so it returns 404 Not Found.
+    An id in the query string or the request body that is not a UUID returns 400.
+
+    ## Lists and pagination
+    List endpoints return one page at a time, as a plain JSON array.
+    - `limit`: how many rows to return, 1 to 500, default 100.
+    - `offset`: how many rows to skip, default 0.
+    To read everything, ask again with offset + limit until fewer than `limit`
+    rows come back. Rows are always in the same order, so pages do not overlap.
+    GET /categories, GET /inventory-items/low-stock and GET /suppliers/{supplier_id}/items
+    are small and return all rows.
+
+    ## Size limits
+    Requests over these limits return 400 Bad Request:
+    - names (items, suppliers, users): 1 to 120 characters; category names: 3 to 80;
+      unit: 1 to 20; phone_number: 1 to 40; location: 1 to 200; search: up to 100.
+    - email: up to 254 characters; password: 8 to 250 characters.
+    - quantities (stock, min_stock, current_stock, quantity, suggested_quantity):
+      at most 9999999.999.
+    - one purchase: at most 200 lines; one stock check: at most 1000 items.
+    - receipt files: at most 10 MB.
+    Names, units, phone numbers, locations, search text and emails are trimmed
+    (leading and trailing spaces removed) before they are checked; passwords are not.
+    Emails are not case-sensitive: they are stored and compared in lower case.
+
+    ## Roles
+    Every user has one role: `manager` or `staff`.
+    - `staff` can view data, record daily stock checks, manage purchase list
+      suggestions, record purchases, and upload receipts.
+    - `manager` can do everything staff can do, and can also delete records,
+      view expense reports, and create users.
+    Routes marked "Manager only" return 403 Forbidden for staff users.
+
+    ## Authentication
+    Every route except `POST /auth/login` needs a valid JWT bearer token.
+    A missing, expired, or invalid token returns 401 Unauthorized.
+    Tokens are valid for 2 hours.
+  version: 1.2.0
+servers:
+- url: http://localhost:3000/api
+  description: Local Development Server
+security:
+- bearerAuth: []
+paths:
+  /auth/login:
+    post:
+      tags:
+      - Authentication
+      summary: Login to the system
+      description: |
+        Allows an authorized system user to log in.
+
+        Rate limiting:
+        - Failed attempts are counted per email + IP address pair, and per email alone.
+        - After 5 failed attempts from the same email + IP within 15 minutes,
+          further attempts from that email + IP get 429 Too Many Requests
+          for 5 minutes.
+        - After 20 failed attempts for the same email within 15 minutes, from any
+          mix of IP addresses, every attempt for that email gets 429 for 5 minutes,
+          even from a new address. This stops someone who changes IP address on
+          every try from guessing a password without limit.
+          Trade-off: someone who sends 20 wrong passwords for the manager's email
+          can keep the manager from logging in for 5 minutes at a time.
+        - The Retry-After header says how many seconds to wait.
+        - A successful login clears the count for that email + IP. Failures from
+          other addresses still count toward the per-email limit.
+        - Emails are not case-sensitive, so "Boss@x.com" and "boss@x.com" share one count.
+
+        Unknown emails get exactly the same answers as known emails
+        (the same 401 message, and the same 429 after 5 tries), so the
+        response never reveals whether an email exists.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+        required: true
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: |
+            Invalid email or password. The same message is returned whether
+            the email does not exist or the password is wrong.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                detail: Invalid email or password
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+      security: []
+  /auth/logout:
+    post:
+      tags:
+      - Authentication
+      summary: Logout from the system
+      description: |
+        Logs the authenticated user out of the system. The frontend should remove the JWT token. If server-side token revocation is implemented, the token may also be invalidated.
+      responses:
+        "204":
+          description: Logout successful
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /users:
+    post:
+      tags:
+      - Users
+      summary: Create a user
+      description: |
+        Manager only.
+        Adds a manager or staff account. The password is stored only as a bcrypt hash.
+        The email must not already be used by another account, in any letter case (409).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserCreate"
+        required: true
+      responses:
+        "201":
+          description: User created successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: The email is already in use
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                detail: Email is already in use
+  /dashboard:
+    get:
+      tags:
+      - Dashboard
+      summary: Get dashboard overview
+      description: |
+        Returns the main information shown on the restaurant dashboard including inventory count, low-stock count, pending purchase suggestions, recent purchases, and expense totals.
+        Roles: manager, staff.
+      responses:
+        "200":
+          description: Dashboard information retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dashboard"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /inventory-items:
+    get:
+      tags:
+      - Inventory
+      summary: Get inventory items
+      description: |
+        Returns restaurant inventory items. Items can be searched and filtered.
+        Roles: manager, staff.
+      parameters:
+      - name: search
+        in: query
+        description: Search inventory items by name (contains, not case-sensitive)
+        required: false
+        schema:
+          type: string
+          maxLength: 100
+        example: Chicken
+      - name: category_id
+        in: query
+        description: Filter inventory items by category
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: status
+        in: query
+        description: |
+          Filter using calculated stock status. Status is not stored in the database.
+        required: false
+        schema:
+          type: string
+          enum:
+          - good
+          - low_stock
+      - $ref: "#/components/parameters/Limit"
+      - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Inventory items retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/InventoryItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags:
+      - Inventory
+      summary: Add a new inventory item
+      description: |
+        Roles: manager, staff.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InventoryItemCreate"
+        required: true
+      responses:
+        "201":
+          description: Inventory item created successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventoryItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: |
+            An item with this name already exists in the same category.
+            The same name may be used in different categories.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                detail: Inventory item already exists in this category
+  /inventory-items/low-stock:
+    get:
+      tags:
+      - Inventory
+      summary: Get low-stock inventory items
+      description: |
+        Returns inventory items where:
+        stock < min_stock
+        LOW/GOOD status is calculated dynamically and is not stored in inventory_items.
+        Roles: manager, staff.
+      responses:
+        "200":
+          description: Low-stock items retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/InventoryItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /inventory-items/{item_id}:
+    get:
+      tags:
+      - Inventory
+      summary: Get one inventory item
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: Inventory item retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventoryItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags:
+      - Inventory
+      summary: Delete an inventory item
+      description: |
+        Manager only.
+        An item that is still in use cannot be deleted. The item is in use if it
+        appears in any purchase, daily stock record, supplier link, or purchase
+        list suggestion. In that case the API returns 409 Conflict and nothing
+        is deleted, so purchase history and reports stay correct.
+      parameters:
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: Inventory item deleted successfully
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Inventory item is still in use and cannot be deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                detail: Inventory item has purchase history and cannot be deleted
+    patch:
+      tags:
+      - Inventory
+      summary: Update an inventory item
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InventoryItemUpdate"
+        required: true
+      responses:
+        "200":
+          description: Inventory item updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventoryItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Another item in the same category already has this name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                detail: Inventory item already exists in this category
+  /inventory-items/{item_id}/price-history:
+    get:
+      tags:
+      - Inventory
+      summary: Get price history of an inventory item
+      description: |
+        Returns previous purchase prices of an inventory item so price changes can be viewed over time.
+        Roles: manager, staff.
+      parameters:
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/Limit"
+      - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Price history retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PriceHistoryEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /categories:
+    get:
+      tags:
+      - Categories
+      summary: Get all categories
+      description: |
+        Categories can recursively contain subcategories using parent_category_id.
+        Roles: manager, staff.
+      responses:
+        "200":
+          description: Categories retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Category"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags:
+      - Categories
+      summary: Create a category or subcategory
+      description: |
+        Roles: manager, staff.
+        parent_category_id must be null or the id of an existing category (otherwise 400).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CategoryCreate"
+        required: true
+      responses:
+        "201":
+          description: Category created successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Category"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /categories/{category_id}:
+    get:
+      tags:
+      - Categories
+      summary: Get one category
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: category_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: Category retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Category"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags:
+      - Categories
+      summary: Delete a category
+      description: |
+        Manager only.
+        A category that is still in use cannot be deleted. The category is in use
+        if any inventory item belongs to it, or if it has subcategories. In that
+        case the API returns 409 Conflict and nothing is deleted. Move or delete
+        the items and subcategories first.
+      parameters:
+      - name: category_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: Category deleted successfully
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Category still has inventory items or subcategories
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                detail: Category has inventory items and cannot be deleted
+    patch:
+      tags:
+      - Categories
+      summary: Update a category
+      description: |
+        Roles: manager, staff.
+        When parent_category_id is changed, the backend walks up the parent chain
+        of the new parent. The update is rejected with 400 if:
+        - the category is set as its own parent (parent_category_id = category_id), or
+        - the new parent is one of the category's own subcategories at any level
+          (for example Meat -> Chicken, then trying to make Meat a child of Chicken).
+        Both cases would create a loop where a category is inside itself.
+      parameters:
+      - name: category_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CategoryUpdate"
+        required: true
+      responses:
+        "200":
+          description: Category updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Category"
+        "400":
+          description: |
+            Invalid request data, a parent category that does not exist, or a
+            parent change that would create a cycle.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                detail: A category cannot be its own parent or a child of its own subcategory
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /suppliers:
+    get:
+      tags:
+      - Suppliers
+      summary: Get all suppliers
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: search
+        in: query
+        description: Search suppliers by name (contains, not case-sensitive)
+        required: false
+        schema:
+          type: string
+          maxLength: 100
+      - $ref: "#/components/parameters/Limit"
+      - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Suppliers retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Supplier"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags:
+      - Suppliers
+      summary: Add a new supplier
+      description: |
+        Roles: manager, staff.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupplierCreate"
+        required: true
+      responses:
+        "201":
+          description: Supplier created successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Supplier"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /suppliers/{supplier_id}:
+    get:
+      tags:
+      - Suppliers
+      summary: Get supplier details
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: Supplier retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupplierDetails"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags:
+      - Suppliers
+      summary: Delete a supplier
+      description: |
+        Manager only.
+        A supplier with purchase history cannot be deleted, because old purchases,
+        receipts, and expense reports still point to it. In that case the API
+        returns 409 Conflict and nothing is deleted.
+        A supplier without purchases can be deleted; its supplier-item links are
+        removed with it.
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: Supplier deleted successfully
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Supplier has purchase history and cannot be deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                detail: Supplier has purchase history and cannot be deleted
+    patch:
+      tags:
+      - Suppliers
+      summary: Update supplier information
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupplierUpdate"
+        required: true
+      responses:
+        "200":
+          description: Supplier updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Supplier"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /suppliers/{supplier_id}/items:
+    get:
+      tags:
+      - Suppliers
+      summary: Get inventory items supplied by a supplier
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: Supplier items retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SupplierItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Supplier not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      tags:
+      - Suppliers
+      summary: Link an inventory item to a supplier
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupplierItemCreate"
+        required: true
+      responses:
+        "201":
+          description: Inventory item linked to supplier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupplierItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Supplier or inventory item not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Item is already linked to this supplier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /suppliers/{supplier_id}/items/{item_id}:
+    delete:
+      tags:
+      - Suppliers
+      summary: Remove an inventory item from a supplier
+      description: |
+        Manager only.
+        Removes only the link between the supplier and the item. Past purchases
+        are not affected.
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: Supplier-item relation removed successfully
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags:
+      - Suppliers
+      summary: Update supplier information for an inventory item
+      description: |
+        Can be used to change the supplier's latest price or preferred-supplier status for this inventory item.
+        Roles: manager, staff.
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupplierItemUpdate"
+        required: true
+      responses:
+        "200":
+          description: Supplier-item relation updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupplierItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /daily-stocks:
+    get:
+      tags:
+      - Daily Stock
+      summary: Get daily stock records
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: date
+        in: query
+        description: Get stock checks for a specific date
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: category_id
+        in: query
+        description: Filter stock records by inventory category
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/Limit"
+      - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Daily stock records retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DailyStock"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags:
+      - Daily Stock
+      summary: Record one daily stock item
+      description: |
+        Records the counted stock of an inventory item for today.
+        Roles: manager, staff.
+
+        Single source of truth:
+        - inventory_items.stock is the ONLY place that holds the current stock.
+        - A stock check SETS inventory_items.stock to the counted current_stock
+          (the physical count replaces the old value).
+        - daily_stocks is a history log of counts. It is never read to find the
+          current stock.
+        - previous_stock is copied from inventory_items.stock just before the update.
+
+        Same item checked twice on the same day:
+        - There is at most one daily_stocks record per (inventory_item_id, date).
+          The database enforces this with a UNIQUE constraint.
+        - A second check on the same day UPDATES the existing record (it is not
+          a 409). current_stock and inventory_items.stock are set to the new count.
+          previous_stock keeps the value from before the first check of the day.
+        - The API returns 201 when a new record is created and 200 when the
+          existing record for today is updated.
+
+        After the update, the backend compares
+        current_stock < inventory_items.min_stock
+        If the item is low stock, the purchase list suggestion is automatically created or updated.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DailyStockCreate"
+        required: true
+      responses:
+        "200":
+          description: Today's record for this item already existed and was updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailyStock"
+        "201":
+          description: Daily stock recorded successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailyStock"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Inventory item not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /daily-stocks/check:
+    post:
+      tags:
+      - Daily Stock
+      summary: Record a complete daily stock check
+      description: |
+        Allows multiple inventory quantities to be submitted in one request as part of the restaurant's daily stock checking process.
+        Roles: manager, staff.
+
+        The same rules as POST /daily-stocks apply to every item:
+        - Each count SETS inventory_items.stock to current_stock.
+        - If the item already has a record for that date, the record is updated, not duplicated.
+        - The same inventory_item_id may appear only once in one request (otherwise 400).
+        - date defaults to today and cannot be in the future (otherwise 400).
+          Only a check for today updates inventory_items.stock; a check for an
+          earlier date is saved as history only, so an old count never overwrites
+          a newer one.
+        The whole request runs in one database transaction: if any item is
+        invalid, nothing is saved.
+
+        Each inventory item is compared with its min_stock.
+        Low-stock items automatically create or update purchase list suggestions.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DailyStockBatchCreate"
+        required: true
+      responses:
+        "200":
+          description: |
+            Daily stock check completed successfully. records_created and
+            records_updated say how many records were new and how many were rechecks.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailyStockCheckResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: One of the inventory items was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /purchase-list-suggestions:
+    get:
+      tags:
+      - Purchase List Suggestion
+      summary: Get purchase list suggestions
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: status
+        in: query
+        description: Filter suggestions by status
+        required: false
+        schema:
+          type: string
+          enum:
+          - pending
+          - purchased
+      - name: supplier_id
+        in: query
+        description: Filter suggestions by supplier
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/Limit"
+      - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Purchase list suggestions retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PurchaseListSuggestionItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags:
+      - Purchase List Suggestion
+      summary: Manually add an item to the purchase list suggestion
+      description: |
+        Roles: manager, staff.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PurchaseListSuggestionCreate"
+        required: true
+      responses:
+        "201":
+          description: Item added to purchase list suggestion
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PurchaseListSuggestionItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Inventory item or supplier not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: A pending suggestion already exists for the item
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /purchase-list-suggestions/generate:
+    post:
+      tags:
+      - Purchase List Suggestion
+      summary: Generate purchase suggestions from current inventory
+      description: |
+        Checks inventory items where:
+        stock < min_stock
+        Suggested quantity is calculated as:
+        min_stock - stock
+        Existing pending suggestions may be updated instead of duplicated.
+        Roles: manager, staff.
+      responses:
+        "200":
+          description: Purchase suggestions generated successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PurchaseListSuggestionItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /purchase-list-suggestions/{suggestion_id}:
+    delete:
+      tags:
+      - Purchase List Suggestion
+      summary: Delete an item from the purchase list suggestion
+      description: |
+        Removes an item from the purchase list suggestion when it is no longer required.
+        Manager only.
+      parameters:
+      - name: suggestion_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: Purchase list suggestion deleted successfully
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags:
+      - Purchase List Suggestion
+      summary: Update a purchase list suggestion
+      description: |
+        Allows the user to change the suggested quantity, select a supplier, or update the suggestion status.
+        Roles: manager, staff.
+      parameters:
+      - name: suggestion_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PurchaseListSuggestionUpdate"
+        required: true
+      responses:
+        "200":
+          description: Purchase list suggestion updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PurchaseListSuggestionItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The status is set back to pending, but the item already has another pending suggestion
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                detail: A pending suggestion already exists for this item
+  /purchases:
+    get:
+      tags:
+      - Purchases
+      summary: Get purchases
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: purchase_date
+        in: query
+        description: Filter purchases by date
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: start_date
+        in: query
+        description: Filter purchases from this date
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: end_date
+        in: query
+        description: Filter purchases until this date
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: supplier_id
+        in: query
+        description: Filter purchases by supplier
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/Limit"
+      - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Purchases retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Purchase"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags:
+      - Purchases
+      summary: Record a completed purchase
+      description: |
+        Records what was actually purchased.
+        Roles: manager, staff.
+        One purchase can contain multiple inventory items.
+        For each line: line_total = quantity * price, rounded to 2 decimal places.
+        The overall purchase total is the sum of the line totals and is stored in purchases.total.
+        All money math is done with decimals (for example Python Decimal), never with floats.
+        Inventory stock (inventory_items.stock) is increased after the purchase is successfully recorded.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PurchaseCreate"
+        required: true
+      responses:
+        "201":
+          description: Purchase successfully recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Purchase"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Supplier or inventory item not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /purchases/{purchase_id}:
+    get:
+      tags:
+      - Purchases
+      summary: Get details of one purchase
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: purchase_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: Purchase retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Purchase"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /purchases/{purchase_id}/receipt:
+    get:
+      tags:
+      - Receipts
+      summary: Get the receipt of a purchase
+      description: |
+        Roles: manager, staff.
+      parameters:
+      - name: purchase_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: Receipt retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Receipt"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags:
+      - Receipts
+      summary: Upload a receipt
+      description: |
+        Uploads a photo or file for a completed purchase.
+        Roles: manager, staff.
+        The file must be a JPEG, PNG or PDF of at most 10 MB, sent as multipart/form-data
+        in a field named "file". The server checks the file's content, not only its
+        declared type: a file whose content is not JPEG, PNG or PDF, or does not match
+        the declared type, returns 400.
+        One receipt per purchase (409 if the purchase already has one).
+        OCR is not built yet: a new receipt has processing_status "pending" and
+        extracted_text null, and they stay that way for now.
+        Download the file itself with GET /purchases/{purchase_id}/receipt/file.
+      parameters:
+      - name: purchase_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/purchase_id_receipt_body"
+        required: true
+      responses:
+        "201":
+          description: Receipt uploaded successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Receipt"
+        "400":
+          description: Invalid receipt file
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: A receipt already exists for this purchase
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /purchases/{purchase_id}/receipt/file:
+    get:
+      tags:
+      - Receipts
+      summary: Download the receipt file of a purchase
+      description: |
+        Returns the uploaded photo or PDF itself, with its Content-Type
+        (image/jpeg, image/png or application/pdf). This is the address given in Receipt.file.
+        Roles: manager, staff.
+      parameters:
+      - name: purchase_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: The receipt file
+          headers:
+            Content-Disposition:
+              description: inline, with the stored file name
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: The purchase does not exist, has no receipt, or its file is missing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /receipts:
+    get:
+      tags:
+      - Receipts
+      summary: Search previous receipts
+      description: |
+        Allows stored receipts to be searched by date, supplier, or purchase.
+        Roles: manager, staff.
+      parameters:
+      - name: date
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: supplier_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: purchase_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/Limit"
+      - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Receipts retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Receipt"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /reports/expenses:
+    get:
+      tags:
+      - Reports
+      summary: Generate expense report
+      description: |
+        Manager only.
+      parameters:
+      - name: start_date
+        in: query
+        description: First date included in the report
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: end_date
+        in: query
+        description: Last date included in the report
+        required: true
+        schema:
+          type: string
+          format: date
+      responses:
+        "200":
+          description: Expense report generated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExpenseReport"
+        "400":
+          description: Invalid date range
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+components:
+  schemas:
+    ErrorResponse:
+      required:
+      - detail
+      type: object
+      properties:
+        detail:
+          type: string
+          example: Resource not found
+    Money:
+      type: string
+      format: decimal
+      pattern: '^\d+(\.\d{1,2})?$'
+      description: |
+        A money amount as a decimal string, never a float. Responses always use
+        exactly two decimal places ("4.10"). Requests may send "4.1" or "4.10".
+        Stored as DECIMAL(10,2) in the database.
+      example: "4.10"
+    MoneyInput:
+      type: string
+      format: decimal
+      pattern: '^\d{1,8}(\.\d{1,2})?$'
+      description: |
+        Money sent in a request: like Money, but at most 8 digits before the point
+        (99999999.99 is the largest), because the database column is DECIMAL(10,2).
+      example: "4.10"
+    UserRole:
+      type: string
+      description: |
+        manager: full access, including deletes and expense reports.
+        staff: everyday work (stock checks, purchases, receipts, suggestions), no deletes or reports.
+      enum:
+      - manager
+      - staff
+      example: manager
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        name:
+          type: string
+          example: Leen
+        email:
+          type: string
+          format: email
+          example: manager@restaurant.com
+        role:
+          $ref: "#/components/schemas/UserRole"
+    UserCreate:
+      required:
+      - name
+      - email
+      - password
+      - role
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Sami
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Stored in lower case.
+          example: staff@restaurant.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 250
+          example: SecurePass123!
+        role:
+          $ref: "#/components/schemas/UserRole"
+    LoginRequest:
+      required:
+      - email
+      - password
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          example: manager@restaurant.com
+        password:
+          minLength: 8
+          maxLength: 250
+          type: string
+          format: password
+          example: SecurePass123!
+    LoginResponse:
+      required:
+      - access_token
+      - token_type
+      - user
+      type: object
+      properties:
+        access_token:
+          type: string
+          description: JWT. Its payload also contains the user's role, which the backend checks on every request.
+          example: eyJhbGciOiJIUzI1NiIs...
+        token_type:
+          type: string
+          example: bearer
+        user:
+          $ref: "#/components/schemas/User"
+    Dashboard:
+      type: object
+      properties:
+        total_inventory_items:
+          type: integer
+          example: 80
+        low_stock_items:
+          type: integer
+          example: 8
+        pending_purchase_suggestions:
+          type: integer
+          example: 6
+        today_spending:
+          $ref: "#/components/schemas/Money"
+        weekly_spending:
+          $ref: "#/components/schemas/Money"
+        monthly_spending:
+          $ref: "#/components/schemas/Money"
+        recent_purchases:
+          type: array
+          items:
+            $ref: "#/components/schemas/PurchaseSummary"
+        recent_price_changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/PriceChange"
+    InventoryItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        name:
+          type: string
+          example: Chicken
+        category_id:
+          type: string
+          format: uuid
+          example: "3f6c1a2e-8b4d-4e7a-9c15-000000000003"
+        stock:
+          type: number
+          format: double
+          description: |
+            The current stock. This is the single source of truth for how much of the item is on hand.
+            It is set by daily stock checks (to the counted amount) and increased by purchases.
+          example: 4
+        min_stock:
+          type: number
+          format: double
+          example: 10
+        unit:
+          type: string
+          example: kg
+        last_purchase_date:
+          type: string
+          format: date
+          nullable: true
+          example: 2026-08-16
+        last_purchase_price:
+          type: string
+          format: decimal
+          pattern: '^\d+(\.\d{1,2})?$'
+          nullable: true
+          description: Money as a decimal string (see Money).
+          example: "4.10"
+        status:
+          type: string
+          description: |
+            Calculated dynamically from stock and min_stock. This value is NOT stored in inventory_items.
+          readOnly: true
+          example: low_stock
+          enum:
+          - good
+          - low_stock
+        created_at:
+          type: string
+          format: date-time
+    InventoryItemCreate:
+      required:
+      - category_id
+      - min_stock
+      - name
+      - stock
+      - unit
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Chicken
+        category_id:
+          type: string
+          format: uuid
+          example: "3f6c1a2e-8b4d-4e7a-9c15-000000000003"
+        stock:
+          minimum: 0
+          maximum: 9999999.999
+          type: number
+          format: double
+          example: 4
+        min_stock:
+          minimum: 0
+          maximum: 9999999.999
+          type: number
+          format: double
+          example: 10
+        unit:
+          type: string
+          minLength: 1
+          maxLength: 20
+          example: kg
+    InventoryItemUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        category_id:
+          type: string
+          format: uuid
+        stock:
+          minimum: 0
+          maximum: 9999999.999
+          type: number
+          description: Manual correction of the current stock. Normally stock changes through daily stock checks and purchases.
+        min_stock:
+          minimum: 0
+          maximum: 9999999.999
+          type: number
+        unit:
+          type: string
+          minLength: 1
+          maxLength: 20
+    PriceHistoryEntry:
+      type: object
+      properties:
+        purchase_id:
+          type: string
+          format: uuid
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000101"
+        purchase_date:
+          type: string
+          format: date
+          example: 2026-08-16
+        supplier_id:
+          type: string
+          format: uuid
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000002"
+        price:
+          $ref: "#/components/schemas/Money"
+    PriceChange:
+      type: object
+      properties:
+        inventory_item_id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        item_name:
+          type: string
+          example: Chicken
+        previous_price:
+          $ref: "#/components/schemas/Money"
+        current_price:
+          $ref: "#/components/schemas/Money"
+        percentage_change:
+          type: number
+          example: 17.14
+    Category:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "3f6c1a2e-8b4d-4e7a-9c15-000000000003"
+        name:
+          type: string
+          example: Meat
+        parent_category_id:
+          type: string
+          format: uuid
+          nullable: true
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        created_at:
+          type: string
+          format: date-time
+    CategoryCreate:
+      required:
+      - name
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 80
+          example: Meat
+        parent_category_id:
+          type: string
+          format: uuid
+          nullable: true
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+    CategoryUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 80
+        parent_category_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            Must not be the category's own id, and must not be one of its own
+            subcategories at any level (400 if it is).
+    Supplier:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        name:
+          type: string
+          example: Fresh Foods Supplier
+        phone_number:
+          type: string
+          nullable: true
+          example: "+96170123456"
+        location:
+          type: string
+          nullable: true
+          example: Beirut
+        created_at:
+          type: string
+          format: date-time
+    SupplierDetails:
+      allOf:
+      - $ref: "#/components/schemas/Supplier"
+      - type: object
+        properties:
+          items:
+            type: array
+            items:
+              $ref: "#/components/schemas/SupplierItem"
+          total_purchases:
+            type: string
+            format: decimal
+            pattern: '^\d+(\.\d{1,2})?$'
+            description: Total amount spent with this supplier, as a decimal string (see Money).
+            example: "1450.00"
+          last_purchase_date:
+            type: string
+            format: date
+            nullable: true
+            example: 2026-08-16
+    SupplierCreate:
+      required:
+      - name
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Fresh Foods Supplier
+        phone_number:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 40
+          example: "+96170123456"
+        location:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 200
+          example: Beirut
+    SupplierUpdate:
+      type: object
+      description: Send null for phone_number or location to clear it.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        phone_number:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 40
+        location:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 200
+    SupplierItem:
+      type: object
+      properties:
+        inventory_item_id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        item_name:
+          type: string
+          readOnly: true
+          example: Chicken
+        supplier_id:
+          type: string
+          format: uuid
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000002"
+        price:
+          $ref: "#/components/schemas/Money"
+        is_preferred:
+          type: boolean
+          example: true
+    SupplierItemCreate:
+      required:
+      - inventory_item_id
+      - price
+      type: object
+      properties:
+        inventory_item_id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        price:
+          $ref: "#/components/schemas/MoneyInput"
+        is_preferred:
+          type: boolean
+          default: false
+    SupplierItemUpdate:
+      type: object
+      properties:
+        price:
+          $ref: "#/components/schemas/MoneyInput"
+        is_preferred:
+          type: boolean
+    DailyStock:
+      type: object
+      description: |
+        One stock count for one item on one date. There is at most one record
+        per (inventory_item_id, date). This is history only; the current stock
+        lives in inventory_items.stock.
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000010"
+        inventory_item_id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        item_name:
+          type: string
+          readOnly: true
+          example: Chicken
+        previous_stock:
+          type: number
+          description: |
+            For today: the value of inventory_items.stock just before the first check of this item today.
+            For an earlier date: the count recorded for this item on the day before, or null if
+            there is none (the item's stock on that past day is not known).
+          nullable: true
+          readOnly: true
+          example: 8
+        current_stock:
+          type: number
+          description: |
+            The counted stock. When the check is for today, inventory_items.stock is set to this value.
+          example: 4
+        minimum_stock:
+          type: number
+          description: |
+            Retrieved from inventory_items.min_stock using the inventory_item_id relationship. It is NOT stored in daily_stocks.
+          readOnly: true
+          example: 10
+        unit:
+          type: string
+          description: |
+            Retrieved from inventory_items.unit. It is NOT stored in daily_stocks.
+          readOnly: true
+          example: kg
+        status:
+          type: string
+          description: |
+            Calculated by comparing current_stock with inventory_items.min_stock.
+          readOnly: true
+          example: low_stock
+          enum:
+          - good
+          - low_stock
+        date:
+          type: string
+          format: date
+          example: 2026-08-17
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Set when the same item is checked again on the same date. Null if never rechecked.
+    DailyStockCreate:
+      required:
+      - current_stock
+      - inventory_item_id
+      type: object
+      properties:
+        inventory_item_id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        current_stock:
+          minimum: 0
+          maximum: 9999999.999
+          type: number
+          example: 4
+    DailyStockBatchItem:
+      required:
+      - current_stock
+      - inventory_item_id
+      type: object
+      properties:
+        inventory_item_id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        current_stock:
+          minimum: 0
+          maximum: 9999999.999
+          type: number
+          example: 4
+    DailyStockBatchCreate:
+      required:
+      - items
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+          description: Defaults to today. Cannot be in the future. Only a check for today updates inventory_items.stock.
+          example: 2026-08-17
+        items:
+          minItems: 1
+          maxItems: 1000
+          type: array
+          description: Each inventory_item_id may appear only once.
+          items:
+            $ref: "#/components/schemas/DailyStockBatchItem"
+    DailyStockCheckResult:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+          example: 2026-08-17
+        records_created:
+          type: integer
+          description: Items that had no record for this date yet.
+          example: 18
+        records_updated:
+          type: integer
+          description: Items that were already checked on this date and were updated.
+          example: 2
+        low_stock_count:
+          type: integer
+          example: 3
+        low_stock_items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DailyStock"
+        purchase_suggestions_updated:
+          type: integer
+          example: 3
+    PurchaseListSuggestionItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000005"
+        inventory_item_id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        item_name:
+          type: string
+          readOnly: true
+          example: Chicken
+        supplier_id:
+          type: string
+          format: uuid
+          nullable: true
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000002"
+        current_stock:
+          type: number
+          readOnly: true
+          example: 4
+        min_stock:
+          type: number
+          readOnly: true
+          example: 10
+        suggested_quantity:
+          type: number
+          example: 6
+        unit:
+          type: string
+          readOnly: true
+          example: kg
+        status:
+          type: string
+          example: pending
+          enum:
+          - pending
+          - purchased
+        created_at:
+          type: string
+          format: date-time
+    PurchaseListSuggestionCreate:
+      required:
+      - inventory_item_id
+      - suggested_quantity
+      type: object
+      properties:
+        inventory_item_id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        supplier_id:
+          type: string
+          format: uuid
+          nullable: true
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000002"
+        suggested_quantity:
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 9999999.999
+          type: number
+          example: 6
+    PurchaseListSuggestionUpdate:
+      type: object
+      properties:
+        supplier_id:
+          type: string
+          format: uuid
+          nullable: true
+        suggested_quantity:
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 9999999.999
+          type: number
+        status:
+          type: string
+          enum:
+          - pending
+          - purchased
+    PurchaseItem:
+      type: object
+      properties:
+        inventory_item_id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        item_name:
+          type: string
+          readOnly: true
+          example: Chicken
+        quantity:
+          type: number
+          example: 10
+        price:
+          $ref: "#/components/schemas/Money"
+        line_total:
+          type: string
+          format: decimal
+          pattern: '^\d+(\.\d{1,2})?$'
+          description: |
+            Calculated dynamically as quantity multiplied by price, rounded to 2 decimal places. This field is NOT stored in purchase_items. Money as a decimal string (see Money).
+          readOnly: true
+          example: "41.00"
+    PurchaseItemCreate:
+      required:
+      - inventory_item_id
+      - price
+      - quantity
+      type: object
+      properties:
+        inventory_item_id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        quantity:
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 9999999.999
+          type: number
+          example: 10
+        price:
+          $ref: "#/components/schemas/MoneyInput"
+    Purchase:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000101"
+        supplier_id:
+          type: string
+          format: uuid
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000002"
+        supplier_name:
+          type: string
+          readOnly: true
+          example: Fresh Foods Supplier
+        user_id:
+          type: string
+          format: uuid
+          example: "a2d94f17-5c3b-4b8e-8f21-000000000001"
+        purchase_date:
+          type: string
+          format: date
+          example: 2026-08-17
+        total:
+          type: string
+          format: decimal
+          pattern: '^\d+(\.\d{1,2})?$'
+          description: |
+            Overall purchase total (sum of line totals). This value may be stored in the purchases table for fast retrieval. Money as a decimal string (see Money).
+          example: "81.00"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PurchaseItem"
+        receipt:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/Receipt"
+        created_at:
+          type: string
+          format: date-time
+    PurchaseSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000101"
+        supplier_name:
+          type: string
+          example: Fresh Foods Supplier
+        purchase_date:
+          type: string
+          format: date
+        total:
+          $ref: "#/components/schemas/Money"
+    PurchaseCreate:
+      required:
+      - items
+      - purchase_date
+      - supplier_id
+      type: object
+      properties:
+        supplier_id:
+          type: string
+          format: uuid
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000002"
+        purchase_date:
+          type: string
+          format: date
+          example: 2026-08-17
+        items:
+          minItems: 1
+          maxItems: 200
+          description: Each inventory_item_id may appear only once (otherwise 400).
+          type: array
+          items:
+            $ref: "#/components/schemas/PurchaseItemCreate"
+    Receipt:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000020"
+        purchase_id:
+          type: string
+          format: uuid
+          example: "7e0b5c93-1d4a-4f6e-b2c8-000000000101"
+        file:
+          type: string
+          description: |
+            Where to download the file: GET this path with the same bearer token.
+            The server's own storage location is never sent.
+          example: /api/purchases/7e0b5c93-1d4a-4f6e-b2c8-000000000101/receipt/file
+        extracted_text:
+          type: string
+          description: |
+            Text extracted from the receipt image using OCR.
+            OCR is not built yet, so this is always null for now.
+          nullable: true
+          example: null
+        processing_status:
+          type: string
+          description: OCR is not built yet, so this is always "pending" for now.
+          example: pending
+          enum:
+          - pending
+          - processed
+          - failed
+        uploaded_at:
+          type: string
+          format: date-time
+    ExpenseCategory:
+      type: object
+      properties:
+        category_id:
+          type: string
+          format: uuid
+          example: "3f6c1a2e-8b4d-4e7a-9c15-000000000003"
+        category_name:
+          type: string
+          example: Meat
+        total:
+          $ref: "#/components/schemas/Money"
+        percentage:
+          type: number
+          format: double
+          example: 35.96
+    ExpenseReport:
+      type: object
+      properties:
+        start_date:
+          type: string
+          format: date
+          example: 2026-08-01
+        end_date:
+          type: string
+          format: date
+          example: 2026-08-31
+        total_expenses:
+          $ref: "#/components/schemas/Money"
+        total_purchases:
+          type: integer
+          example: 28
+        expenses_by_category:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExpenseCategory"
+    purchase_id_receipt_body:
+      required:
+      - file
+      type: object
+      properties:
+        file:
+          type: string
+          description: Receipt photo or document
+          format: binary
+  responses:
+    BadRequest:
+      description: Invalid request data
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: Authentication required or token is invalid
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: |
+        The user is logged in but their role is not allowed to do this
+        (for example, a staff user trying to delete or view reports).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            detail: Only managers can perform this action
+    NotFound:
+      description: Requested resource was not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TooManyRequests:
+      description: |
+        Too many failed login attempts for this email, from this IP address
+        (5 in 15 minutes) or from any address (20 in 15 minutes). Wait and try again.
+        The same response is given for unknown emails.
+      headers:
+        Retry-After:
+          description: Number of seconds to wait before trying again
+          schema:
+            type: integer
+            example: 300
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            detail: Too many login attempts. Try again in 5 minutes.
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: How many rows to return (one page). See "Lists and pagination".
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 100
+    Offset:
+      name: offset
+      in: query
+      description: How many rows to skip before the page starts.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    ItemId:
+      name: item_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SupplierId:
+      name: supplier_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CategoryId:
+      name: category_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PurchaseId:
+      name: purchase_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SuggestionId:
+      name: suggestion_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
